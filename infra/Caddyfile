@@ -1,0 +1,18 @@
+# The only service open to the network. It replaces any X-Forwarded-For a visitor sends with their real
+# address, which the API's rate limits rely on (TRUSTED_PROXIES=1).
+{$SITE_ADDRESS::80} {
+	encode zstd gzip
+	request_body {
+		max_size 10MB
+	}
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+	handle /api/* {
+		reverse_proxy api:8000
+	}
+	handle {
+		reverse_proxy web:3000
+	}
+}

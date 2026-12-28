@@ -1,0 +1,72 @@
+# Connecting real services
+
+Only live businesses use these. Each business adds its own accounts in **Integrations**; credentials are encrypted before
+they are stored and are never shown again. **Test** makes one real, harmless call and shows the provider's answer.
+
+These connections were built from the providers' documentation and tested against recorded or mocked replies. They have
+not been run against real accounts yet. Test each one with a small budget first.
+
+## On the server
+
+| What | Settings | Notes |
+| --- | --- | --- |
+| Claude | `ANTHROPIC_API_KEY` | Required for live businesses. The default model `claude-opus-5-6` needs 30-day data retention at Anthropic. Under zero data retention set `ANTHROPIC_MODEL=claude-opus-5-5` |
+| Voyage | `VOYAGE_API_KEY` | Optional. Better knowledge search |
+| Meta app | `META_APP_SECRET`, `META_VERIFY_TOKEN` | For WhatsApp messages and lead forms. One app serves all businesses |
+| Google OAuth client | `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET` | Optional. A business can use its own client |
+| Email relay | `EMAIL_WEBHOOK_SECRET` | Only if replies arrive by webhook and not IMAP |
+
+On your own machine, `ant auth login` also works for Claude in place of a key when the API runs outside Docker
+(ant CLI: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart).
+
+## For each business
+
+**Google Places**: business discovery. Enable *Places API (New)* and billing, create an API key and restrict it to that
+API. Place details from Google are deleted after their permitted storage period; results show Google Maps attribution.
+
+**Google Solar**: roof size and solar potential. Enable the *Solar API* on the same project. Many areas have no coverage.
+GrowthOS then says so and lets you type the roof area.
+
+**OpenStreetMap**: building outlines. No account needed. The public map and building servers are for light use; see
+[deployment](deployment.md#map).
+
+**Apollo**: decision-makers. Needs a master API key and credits. Search returns no emails, so each email costs a credit.
+
+**Hunter**: finds and checks business emails. Any plan with an API key.
+
+**Email**: your own mailbox over SMTP, and IMAP to notice replies and bounces. Use an app password. Set up SPF, DKIM and
+DMARC for the domain, and check that your mailbox provider allows business outreach. A postal address is required and
+appears under every outreach email with an unsubscribe link.
+
+**Google Ads**: keyword research and search campaigns. Needs a developer token with approved access, the customer ID, a
+refresh token with the `adwords` scope, and Google's location ID for your city, from Google's geo targets list. Add the manager account ID if you use one. Campaigns are created paused, switched on, then read back.
+
+**Meta Ads**: Facebook and Instagram lead campaigns. Needs a system user token with `ads_management`, `leads_retrieval`,
+`pages_show_list`, `pages_read_engagement` and `pages_manage_ads`, the ad account ID, the page ID and a lead form ID.
+Upload the picture in Ads Manager and paste its image hash into the campaign.
+
+**WhatsApp Cloud API**: needs a system user token with `whatsapp_business_messaging` and the phone number ID. Free text is
+allowed for 24 hours after the customer's last message. For later follow-ups, add an approved template that takes one
+value, the customer's name.
+
+**Google Calendar**: needs a refresh token with the `calendar.events` and `calendar.freebusy` scopes. If the calendar is
+unreachable, the visit is still booked in GrowthOS and copied to the calendar later.
+
+## Webhooks
+
+**Meta (WhatsApp and lead forms).** In the Meta app set the callback to `https://YOUR-ADDRESS/api/webhooks/meta` with your
+`META_VERIFY_TOKEN`. Subscribe to `messages` on WhatsApp and `leadgen` on the page. Every request must carry Meta's
+signature. Repeats are ignored.
+
+**Email relay.** Send `POST /api/webhooks/email/{business-slug}` with JSON
+`{"id", "in_reply_to": [message ids], "sender", "text", "bounce", "auto_reply"}` and two headers: `X-Timestamp` (Unix
+seconds) and `X-Signature`, the hex HMAC-SHA256 of `timestamp + "." + raw body` using `EMAIL_WEBHOOK_SECRET`. Requests
+more than five minutes old are refused.
+
+## Chat on your website
+
+Copy the line from **Settings → Chat and visits** and paste it before `</body>`:
+
+```html
+<script src="https://YOUR-ADDRESS/embed.js" data-key="pk_…" defer></script>
+```

@@ -1,0 +1,107 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+@import "@fontsource-variable/instrument-sans";
+@import "@fontsource-variable/bricolage-grotesque";
+@import "@fontsource-variable/noto-sans-tamil";
+
+/* One light theme. Without this, `dark:` styles would follow the operating system. */
+@custom-variant dark (&:is(.dark *));
+
+@theme inline {
+  --font-sans: "Instrument Sans Variable", "Noto Sans Tamil Variable", system-ui, sans-serif;
+  --font-heading: "Bricolage Grotesque Variable", "Noto Sans Tamil Variable", system-ui, sans-serif;
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-attention: var(--attention);
+  --color-attention-soft: var(--attention-soft);
+  --color-attention-line: var(--attention-line);
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --radius-xl: 10px;
+  --radius-2xl: 14px;
+}
+
+:root {
+  color-scheme: light;
+  --background: #f6f8f6;
+  --foreground: #15211b;
+  --card: #ffffff;
+  --card-foreground: #15211b;
+  --popover: #ffffff;
+  --popover-foreground: #15211b;
+  --primary: #14573f;
+  --primary-foreground: #ffffff;
+  --secondary: #edf1ee;
+  --secondary-foreground: #15211b;
+  --muted: #eef2ef;
+  --muted-foreground: #56645c;
+  --accent: #e4efe8;
+  --accent-foreground: #0f4431;
+  --destructive: #b3261e;
+  --border: #dde4df;
+  --input: #c9d3cc;
+  --ring: #3f8f6d;
+  /* Reserved for things that wait on the owner. */
+  --attention: #8a4b00;
+  --attention-soft: #fdf4e3;
+  --attention-line: #efd3a2;
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  html {
+    @apply font-sans;
+  }
+  body {
+    @apply bg-background text-foreground antialiased;
+  }
+  h1,
+  h2,
+  h3 {
+    @apply font-heading text-balance;
+  }
+  :lang(ta) {
+    font-family: "Noto Sans Tamil Variable", "Instrument Sans Variable", sans-serif;
+    line-height: 1.7;
+  }
+  button:not(:disabled),
+  [role="button"]:not(:disabled) {
+    cursor: pointer;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+.leaflet-container {
+  font: inherit;
+  background: var(--muted);
+  isolation: isolate;
+}

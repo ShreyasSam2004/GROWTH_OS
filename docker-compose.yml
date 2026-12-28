@@ -1,0 +1,122 @@
+# The whole product. `docker compose up --build`, then open http://localhost:8080
+# With no .env it starts in development mode with the demo business. docs/deployment.md covers production.
+name: growthos
+
+x-api: &api
+  image: growthos-api
+  pull_policy: never # built once, by `migrate`
+  restart: unless-stopped
+  init: true # passes stop signals on
+  env_file:
+    - path: .env
+      required: false
+  environment: &api-env
+    ENVIRONMENT: ${ENVIRONMENT:-development}
+    DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://growthos:${POSTGRES_PASSWORD:-growthos}@db:5432/growthos}
+    REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+    PUBLIC_WEB_URL: ${PUBLIC_WEB_URL:-http://localhost:8080}
+    PUBLIC_API_URL: ${PUBLIC_WEB_URL:-http://localhost:8080}/api
+    TRUSTED_PROXIES: 1
+  depends_on: &after-migrate
+    migrate:
+      condition: service_completed_successfully
+    redis:
+      condition: service_healthy
+
+services:
+  proxy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:-:80}
+    ports:
+      - ${HTTP_BIND:-127.0.0.1:8080}:80
+      - ${HTTPS_BIND:-127.0.0.1:8443}:443
+    volumes:
+      - ./infra/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy:/data
+    depends_on:
+      api:
+        condition: service_healthy
+      web:
+        condition: service_healthy
+
+  web:
+    build:
+      context: apps/web
+      args:
+        NEXT_PUBLIC_MAP_TILES: ${NEXT_PUBLIC_MAP_TILES:-}
+    image: growthos-web
+    restart: unless-stopped
+    environment:
+      INTERNAL_API_URL: http://api:8000
+      PUBLIC_WEB_URL: ${PUBLIC_WEB_URL:-http://localhost:8080}
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/robots.txt"]
+      interval: 10s
+      start_period: 20s
+
+  api:
+    <<: *api
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/api/ready', timeout=4)"]
+      interval: 10s
+      start_period: 20s
+
+  worker:
+    <<: *api
+    command: celery -A growthos.worker.app worker --loglevel=info --concurrency=${WORKER_CONCURRENCY:-4}
+    stop_grace_period: 60s
+
+  # Exactly one scheduler may run. Scale `worker`, never this.
+  scheduler:
+    <<: *api
+    command: celery -A growthos.worker.app beat --loglevel=info -s /tmp/celerybeat-schedule
+
+  migrate:
+    <<: *api
+    build: apps/api
+    pull_policy: build
+    command: alembic upgrade head
+    restart: "no"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  # Creates the demo business once. Never runs in production.
+  seed:
+    <<: *api
+    command: sh -c 'if [ "$$SEED_DEMO" = true ] && [ "$$ENVIRONMENT" != production ]; then python -m growthos.seed --if-missing; fi'
+    restart: "no"
+    environment:
+      <<: *api-env
+      SEED_DEMO: ${SEED_DEMO:-true}
+
+  db:
+    image: pgvector/pgvector:pg17
+    restart: unless-stopped
+    stop_grace_period: 60s
+    environment:
+      POSTGRES_USER: growthos
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-growthos}
+      POSTGRES_DB: growthos
+    volumes: ["db:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U growthos"]
+      interval: 3s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: redis-server --appendonly yes
+    volumes: ["redis:/data"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      retries: 20
+
+volumes:
+  db:
+  redis:
+  caddy:
