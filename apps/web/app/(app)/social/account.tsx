@@ -12,6 +12,7 @@ import { Media } from "@/components/social";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { Switch } from "@/components/ui/switch";
 import { api, useAction } from "@/lib/api";
 import { day } from "@/lib/format";
 import type { SocialOverview } from "@/lib/types";
@@ -35,6 +36,7 @@ export function Account({ d, outcome }: { d: SocialOverview; outcome: string | n
       )}
       {c.choosing ? <Choose key={c.choosing.pages[0]?.id} c={c.choosing} current={c} /> : <Connection c={c} />}
       <Brand key={JSON.stringify(d.brand)} d={d} />
+      <AiMedia d={d} />
       <Photos d={d} />
     </div>
   );
@@ -260,6 +262,44 @@ function Brand({ d }: { d: SocialOverview }) {
   );
 }
 
+function AiMedia({ d }: { d: SocialOverview }) {
+  const { can } = useApp();
+  const m = d.ai_media;
+  const save = useAction((x: { pictures: boolean; videos: boolean }) => api("/social/ai-media", { method: "PUT", body: x }), { success: "Saved. New posts will follow this." });
+  return (
+    <Panel title="AI pictures and videos" note="Made from a description for each post, with your words, name and logo added on top.">
+      <div className="space-y-4 text-sm">
+        {(["pictures", "videos"] as const).map((k) => (
+          <label key={k} className="flex items-start gap-3">
+            <Switch className="mt-0.5" checked={m[k]} disabled={!can("campaigns") || save.isPending} onCheckedChange={(on) => save.mutate({ pictures: m.pictures, videos: m.videos, [k]: on })} />
+            <span>
+              <span className="font-medium">{k === "pictures" ? "Make pictures with AI" : "Make reels with AI, with sound"}</span>
+              <span className="block text-muted-foreground">
+                {k === "pictures" ? `About ₹${m.picture_cost.toFixed(2)} each. Off means designs from your colours and words.` : `About ₹${Math.round(m.second_cost * 8)} for 8 seconds. Off means silent videos of your words.`}
+              </span>
+            </span>
+          </label>
+        ))}
+        <p className="max-w-[70ch] text-muted-foreground">
+          {m.demo ? (
+            "This demo shows samples that are not made by AI, so nothing is charged."
+          ) : m.connected ? (
+            "Google AI is connected. Google bills your own account, and each picture and video counts towards your monthly data and AI limit."
+          ) : (
+            <>
+              Not connected yet, so posts use designs for now.{" "}
+              <Link href="/integrations" className="font-medium text-foreground underline underline-offset-4">
+                Add your Google AI key
+              </Link>
+            </>
+          )}{" "}
+          Everything AI makes says “Made with AI” on it, because Meta and India’s rules ask for it.
+        </p>
+      </div>
+    </Panel>
+  );
+}
+
 function Photos({ d }: { d: SocialOverview }) {
   const { can } = useApp();
   const up = useUpload("photo");
@@ -297,7 +337,7 @@ function Photos({ d }: { d: SocialOverview }) {
           ))}
         </ul>
       ) : (
-        <p className="text-sm text-muted-foreground">No photos yet. Until you add some, posts use designs made from your colours and words.</p>
+        <p className="text-sm text-muted-foreground">No photos yet. Your own photos are used as they are and never sent to the picture AI.</p>
       )}
     </Panel>
   );

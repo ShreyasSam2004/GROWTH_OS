@@ -19,9 +19,9 @@ from growthos.agent.llm import LLM, Usage
 from growthos.core.db import now
 from growthos.core.errors import Invalid
 from growthos.models import Campaign, MediaAsset
-from growthos.services import creative, knowledge, meta_policy, social
+from growthos.services import ai_media, creative, knowledge, meta_policy, social
 from growthos.services.common import charge, get_or_404, get_org
-from growthos.services.content import ImageDesign, PlannedPost, RequestedPost
+from growthos.services.content import Clip, ImageDesign, PlannedPost, RequestedPost
 from growthos.services.profile import business_context
 
 AHEAD = timedelta(days=90)
@@ -34,11 +34,11 @@ RULES = (
     "If they give the words of the post, for example in quotation marks, after a colon, or as `post that ...`, set own_words to true and copy those words into caption without changing, adding or translating anything "
     "beyond a first capital letter. In that case leave hashtags empty. If they only give a subject, set own_words to false and write a short, plain caption about it, using only facts from the request and the data, with up to five specific hashtags. "
     "Never invent prices, discounts, dates, results or customers. "
-    "The picture is designed from `design.image`: a headline of at most nine words taken from the message, in English or Tamil, and nothing that the message does not say. If `chosen_photo` is set, use the photo template with that id. "
+    "The words on the picture are in `design.image`: a headline of at most nine words taken from the message, in English or Tamil, and nothing that the message does not say. If `chosen_photo` is set, use the photo template with that id. "
     "Use another photo from `photos` only if they ask for it. With a photo, leave headline empty unless they ask for words on it. "
-    "Make a reel only if they ask for a reel or video: two to five `design.scenes`, each a short headline and at most one sentence. Write alt_text that describes the picture. "
+    "Make a reel only if they ask for a reel or video. If they say what the picture or video should show, follow that. Write alt_text that describes the picture. "
     "If the request is not for one new post on Facebook or Instagram, for example a story, another network, several posts, or changing an existing post, or if you cannot tell what the post should say, "
-    "explain that to the owner in one plain sentence in cannot, and leave the rest empty.")
+    "explain that to the owner in one plain sentence in cannot, and leave the rest empty. ")
 
 
 @dataclass
@@ -101,8 +101,17 @@ def _writable(db: Session, image: ImageDesign) -> ImageDesign:
         if image.headline.strip() and not creative.drawable(image.headline):
             raise Invalid("")
     except Invalid:
-        return ImageDesign(template=image.template if image.template == "photo" else "statement", photo_id=image.photo_id, headline="" if image.template == "photo" else get_org(db).name[:90])
+        if image.template in ("photo", "ai"):
+            return image.model_copy(update={"headline": "", "footer": "", "points": []})
+        return ImageDesign(headline=get_org(db).name[:90])
     return image
+
+
+def _legible(text: str) -> str:
+    try:
+        return creative.check_words(text)
+    except Invalid:
+        return ""
 
 
 def prepare(db: Session, llm: LLM, *, request: str, photo_id: uuid.UUID | None = None, run_id: uuid.UUID | None = None, account: Callable[[Usage], None] | None = None) -> Prepared:
@@ -113,11 +122,13 @@ def prepare(db: Session, llm: LLM, *, request: str, photo_id: uuid.UUID | None =
     if chosen:
         photos.setdefault(chosen, db.get_one(MediaAsset, photo_id).name)
     local = now(db).astimezone(ZoneInfo(get_org(db).timezone))
-    data: dict[str, Any] = {**business_context(db), "request": request.strip(), "now": f"{local:%A} {local:%Y-%m-%dT%H:%M}", "chosen_photo": chosen, "photos": [{"id": k, "shows": v} for k, v in photos.items()],
+    ai = ai_media.uses(db)
+    rules = RULES + ai_media.picture_rules(ai["ai_pictures"]) + ai_media.video_rules(ai["ai_videos"])
+    data: dict[str, Any] = {**business_context(db), **ai, "request": request.strip(), "now": f"{local:%A} {local:%Y-%m-%dT%H:%M}", "chosen_photo": chosen, "photos": [{"id": k, "shows": v} for k, v in photos.items()],
                             "facts": [f["content"] for f in knowledge.search(db, request[:300], limit=6)]}
     spent, note = Usage(), ""
     for _ in range(2):
-        r, usage = llm.structured("requested_post", RULES + note, data, RequestedPost)
+        r, usage = llm.structured("requested_post", rules + note, data, RequestedPost)
         spent = Usage(spent.tokens_in + usage.tokens_in, spent.tokens_out + usage.tokens_out, spent.cost + usage.cost)
         own = r.own_words and quoted(r.caption, request)
         found = [] if r.cannot else meta_policy.post_problems(r.caption, r.hashtags, r.design.model_dump())
@@ -125,6 +136,8 @@ def prepare(db: Session, llm: LLM, *, request: str, photo_id: uuid.UUID | None =
             found.append("The caption is not word for word what the owner wrote. Copy it exactly, or set own_words to false.")
         elif own and found:
             break  # their own words break a rule, so they have to decide what to change
+        if not r.cannot and not chosen:
+            found += ai_media.misuse(r.format, r.design, **ai)
         if not found:
             break
         note = " Your last answer had these problems, so fix them: " + " ".join(found)
@@ -137,17 +150,23 @@ def prepare(db: Session, llm: LLM, *, request: str, photo_id: uuid.UUID | None =
     if len(r.caption.strip()) < 2:
         raise Invalid("Say what the post should say, for example: Post on Instagram tomorrow at 6 pm: We are closed for Pongal.")
     if chosen and r.format == "reel":
-        raise Invalid("Reels are made from words, so they cannot show your photo. Ask for a post, or leave the photo out.")
-    image = r.design.image
+        raise Invalid("I do not put your own photos into reels. Ask for a post with this photo, or leave the photo out.")
+    image, clip = r.design.image, r.design.clip
+    if r.format == "reel" and not ai["ai_videos"] and clip.scene:
+        clip = Clip()
+    if r.format == "reel" and not clip.scene.strip() and len(r.design.scenes) < 2:
+        raise Invalid("Say a little more about what the video should show.")
     if chosen:
         image = image.model_copy(update={"template": "photo", "photo_id": chosen})
     elif image.template == "photo" and image.photo_id not in photos:
         image = image.model_copy(update={"template": "statement", "photo_id": ""})
-    if image.template != "photo" and not image.headline.strip():
+    if image.template == "ai" and not (ai["ai_pictures"] and image.scene.strip()):
+        image = image.model_copy(update={"template": "statement", "scene": ""})
+    if image.template not in ("photo", "ai") and not image.headline.strip():
         image = image.model_copy(update={"headline": get_org(db).name[:90]})
     at, timing, time_from = posting_time(db, r)
     post = PlannedPost(platforms=list(dict.fromkeys(r.platforms)) or _connected(db), format=r.format, caption=r.caption.strip(), hashtags=[] if own else r.hashtags,  # type: ignore[arg-type]
-                       design=r.design.model_copy(update={"image": _writable(db, image)}), alt_text=r.alt_text)
+                       design=r.design.model_copy(update={"image": _writable(db, image), "clip": clip.model_copy(update={"headline": _legible(clip.headline)})}), alt_text=r.alt_text)
     first = " ".join(post.caption.split())
     c = social.create_plan(db, name=first if len(first) <= 70 else first[:70].rsplit(" ", 1)[0] + "\u2026", theme="", posts=[post], per_week=7, times=[at], rationale=request.strip(), run_id=run_id, timing=timing)
     return Prepared(c, own, time_from)

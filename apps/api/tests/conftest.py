@@ -44,9 +44,14 @@ def database() -> Iterator[None]:
 def quick_reels(request: Any, monkeypatch: Any) -> None:
     """Encoding a real video takes seconds. One test does it; the others only need a file."""
     if "real_video" not in request.fixturenames:
+        from growthos.adapters.standin import SimMedia
+        from growthos.core import ffmpeg
         from growthos.services import creative
 
         monkeypatch.setattr(creative, "make_video", lambda frames: (b"video" * 200, 9.0))
+        monkeypatch.setattr(creative, "finish_clip", lambda raw, cover: (b"clip" * 200, 6.0, b"still"))
+        monkeypatch.setattr(SimMedia, "video", lambda self, prompt, seconds: b"raw" * 200)
+        monkeypatch.setattr(ffmpeg, "probe", lambda path: ffmpeg.Probe(6.0, True, True))
 
 
 @pytest.fixture

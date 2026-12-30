@@ -81,11 +81,13 @@ export type EstimatorField = { key: string; label: string; label_ta: string; typ
 export type Estimator = { title: string; fields: EstimatorField[] };
 export type EstimateResult = { headline: string; figures: { label: string; value: string }[]; assumptions: { label: string; value: string }[]; missing: string[]; disclaimer: string };
 
-export type PlannedPost = { id: string; platform: string; format: string; text: string; media_id: string; alt_text: string; at: string };
+export type PlannedPost = { id: string; platform: string; format: string; text: string; media_id: string | null; media_job?: string; alt_text: string; at: string };
+/** An order for an AI picture or video. */
+export type MediaJob = { id: string; kind: "image" | "video"; seconds: number; status: "queued" | "making" | "done" | "failed"; error: string; ordered_at: string };
 export type PostMetrics = { reach?: number; views?: number; engagements?: number; likes?: number; comments?: number; shares?: number; saves?: number; clicks?: number };
 export type SocialPost = {
   id: string; campaign_id: string; plan: string; plan_status: string; timing: "" | "now" | "fixed" | "auto"; platform: "facebook" | "instagram"; format: "image" | "reel"; status: string; caption: string; hashtags: string[]; design: Record<string, unknown>; alt_text: string;
-  media_id: string | null; scheduled_at: string; published_at: string | null; permalink: string; error: string; metrics: PostMetrics; simulated: boolean;
+  media_id: string | null; media_job_id: string | null; scheduled_at: string; published_at: string | null; permalink: string; error: string; metrics: PostMetrics; simulated: boolean;
 };
 type AdNumbers = { impressions: number; clicks: number; engagements: number; reach: number; spend: number; leads: number; qualified: number; won: number; revenue: number; ctr: number | null; cost_per_lead: number | null };
 export type AdSet = AdNumbers & { id: string; name: string; status: string; budget: number; areas: string[]; age_min: number; age_max: number; ads: (AdNumbers & { id: string; name: string; status: string; media_id: string; headline: string; text: string })[] };
@@ -107,6 +109,7 @@ export type SocialOverview = {
     choosing: { pages: { id: string; name: string; instagram_id: string; instagram_name: string }[]; ad_accounts: { id: string; name: string; currency: string }[]; missing: Partial<Record<"publish" | "instagram" | "ads", string[]>> } | null;
   };
   policy: Policy; policy_text: string; in_force: boolean; paused: boolean; added_this_month: string; budget: { limit: string; committed: string };
+  ai_media: { demo: boolean; connected: boolean; pictures: boolean; videos: boolean; picture_cost: number; second_cost: number };
   brand: { name: string; primary: string; accent: string; handle: string; logo_id: string }; photos: { id: string; name: string; width: number; height: number; created_at: string }[];
 };
 

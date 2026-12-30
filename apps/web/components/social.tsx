@@ -1,20 +1,72 @@
 "use client";
 
-import { ArrowDownRight, ArrowUpRight, Pause, Play, Shuffle, type LucideIcon } from "lucide-react";
+import { ArrowDownRight, ArrowUpRight, Loader2, Pause, Play, RotateCw, Shuffle, type LucideIcon } from "lucide-react";
 import { cn } from "cn";
 import { useState } from "react";
 
+import { useApp } from "@/components/app-context";
 import { Empty, Status, Tag } from "@/components/bits";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { api, useAction } from "@/lib/api";
 import { day, dayTime, inr, num, plural, words } from "@/lib/format";
+import { useJobs } from "@/lib/media-jobs";
 import type { AdChange, AdSet, PlannedPost, SocialPost } from "@/lib/types";
 
 export const mediaUrl = (id: string) => `/api/social/media/${id}`;
 
+type Shown = { id: string | null | undefined; job?: string | null; alt: string; className?: string };
+
+/** Orders a picture or video again after it could not be made. */
+export function TryAgain({ job, className }: { job: string; className?: string }) {
+  const { can } = useApp();
+  const retry = useAction(() => api(`/social/media/jobs/${job}/retry`, { method: "POST" }));
+  if (!can("campaigns")) return null;
+  return (
+    <Button type="button" size="sm" variant="outline" className={className} disabled={retry.isPending} onClick={() => retry.mutate()}>
+      <RotateCw aria-hidden />
+      Try again
+    </Button>
+  );
+}
+
+/** Stands in for a picture or video that the AI is still making, or could not make. */
+function Waiting({ job, format, small, className }: { job: string; format: string; small?: boolean; className?: string }) {
+  const [j] = useJobs([job]);
+  const what = format === "reel" ? "video" : "picture";
+  return (
+    <div role="status" className={cn("grid aspect-[4/5] place-content-center justify-items-center gap-2 bg-muted p-3 text-center text-xs text-muted-foreground", className)}>
+      {j?.status === "failed" ? (
+        <>
+          <p>{small ? "Not made" : j.error || `The ${what} could not be made.`}</p>
+          {!small && <TryAgain job={job} />}
+        </>
+      ) : (
+        <>
+          <Loader2 className="size-5 animate-spin motion-reduce:animate-none" aria-hidden />
+          <p>{small ? "Being made" : `The AI is making this ${what}. ${format === "reel" ? "It can take a few minutes." : "It takes about a minute."}`}</p>
+        </>
+      )}
+    </div>
+  );
+}
+
+/** The reason a picture could not be made, for places too small to show it on the picture itself. */
+export function NotMade({ job }: { job: string }) {
+  const [j] = useJobs([job]);
+  if (j?.status !== "failed") return null;
+  return (
+    <div className="mt-1.5 space-y-2">
+      <p className="text-destructive">{j.error}</p>
+      <TryAgain job={job} />
+    </div>
+  );
+}
+
 /** The finished picture or video, exactly as it is stored and published. */
-export function Media({ id, format = "image", alt, className }: { id: string | null | undefined; format?: string; alt: string; className?: string }) {
+export function Media({ id, job, format = "image", alt, className }: Shown & { format?: string }) {
+  if (!id && job) return <Waiting job={job} format={format} className={className} />;
   if (!id) return <div className={cn("grid place-items-center bg-muted text-xs text-muted-foreground", className)}>No picture yet</div>;
   if (format === "reel") return <video src={mediaUrl(id)} aria-label={alt} controls muted playsInline preload="none" poster={`${mediaUrl(id)}/still`} className={cn("bg-foreground object-contain", className)} />;
   // eslint-disable-next-line @next/next/no-img-element -- private, already sized, served with the session cookie
@@ -22,7 +74,8 @@ export function Media({ id, format = "image", alt, className }: { id: string | n
 }
 
 /** A small picture for lists. A reel shows its opening picture and plays in a window. */
-export function Thumb({ id, format, alt, className }: { id: string | null | undefined; format: string; alt: string; className?: string }) {
+export function Thumb({ id, job, format, alt, className }: Shown & { format: string }) {
+  if (!id && job) return <Waiting small job={job} format={format} className={className} />;
   if (!id || format !== "reel") return <Media id={id} alt={alt} className={className} />;
   return (
     <Dialog>
@@ -49,7 +102,7 @@ export type Group = { key: string; posts: SocialPost[]; first: SocialPost };
 export function grouped(posts: SocialPost[]): Group[] {
   const map = new Map<string, SocialPost[]>();
   for (const p of posts) {
-    const key = `${p.campaign_id}|${p.scheduled_at}|${p.format}|${p.media_id}|${p.caption}`;
+    const key = `${p.campaign_id}|${p.scheduled_at}|${p.format}|${p.media_id ?? p.media_job_id}|${p.caption}`;
     map.set(key, [...(map.get(key) ?? []), p]);
   }
   return [...map].map(([key, list]) => ({ key, posts: list, first: list[0] }));
@@ -61,7 +114,8 @@ export const goesOut = (p: SocialPost, format = dayTime) => (p.status === "draft
 /** What an approval would publish: every post with its picture, words and time. */
 export function PostsPreview({ posts, now }: { posts: PlannedPost[]; now?: boolean }) {
   const [all, setAll] = useState(false);
-  const items = [...posts.reduce((m, p) => m.set(`${p.at}|${p.media_id}`, [...(m.get(`${p.at}|${p.media_id}`) ?? []), p]), new Map<string, PlannedPost[]>()).values()];
+  const same = (p: PlannedPost) => `${p.at}|${p.media_id ?? p.media_job}`;
+  const items = [...posts.reduce((m, p) => m.set(same(p), [...(m.get(same(p)) ?? []), p]), new Map<string, PlannedPost[]>()).values()];
   const shown = all ? items : items.slice(0, 6);
   return (
     <div>
@@ -70,7 +124,7 @@ export function PostsPreview({ posts, now }: { posts: PlannedPost[]; now?: boole
           const text = g.find((p) => p.platform === "facebook") ?? g[0];
           return (
             <li key={text.id} className="overflow-hidden rounded-lg border bg-background">
-              <Media id={text.media_id} format={text.format} alt={text.alt_text} className="aspect-[4/5] w-full" />
+              <Media id={text.media_id} job={text.media_job} format={text.format} alt={text.alt_text} className="aspect-[4/5] w-full" />
               <div className="p-4 text-sm">
                 <p className="text-xs text-muted-foreground">
                   {now ? "Right away" : dayTime(text.at)}, {g.map((p) => words(p.platform)).join(" and ")}

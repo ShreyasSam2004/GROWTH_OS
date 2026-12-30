@@ -40,6 +40,10 @@ class Settings(BaseSettings):
     anthropic_output_usd_per_mtok: float = 20.0
     anthropic_cache_read_usd_per_mtok: float = 0.20
     usd_to_inr: float = 88.0
+    google_image_model: str = "gemini-nano-banana-3"
+    google_video_model: str = "gemini-omni-1.2-flash"
+    google_image_usd: float = 0.0504  # one 2K picture
+    google_video_usd_per_second: float = 0.07  # at 720p
     voyage_api_key: str = ""
 
     agent_max_iterations: int = 40

@@ -119,7 +119,16 @@ def write(d: dict[str, Any]) -> dict[str, Any]:
     scenes = [{"headline": _short(x, 60), "text": ""} for x in lines[:5] if len(x) > 1]
     if len(scenes) < 2:
         scenes.append({"headline": _short(str(d["business"]), 60), "text": ""})
+    show = _short(f"A calm, bright picture that fits this message: {words}", 600)
+    if reel and d.get("ai_videos"):
+        design: dict[str, Any] = {"clip": {"scene": show, "headline": _short(head, 60), "seconds": 6}}
+    elif reel:
+        design = {"image": {"template": "statement", "headline": head}, "scenes": scenes}
+    elif photo:
+        design = {"image": {"template": "photo", "photo_id": photo}}
+    else:
+        design = {"image": {"template": "ai", "scene": show, "headline": head} if d.get("ai_pictures") else {"template": "statement", "headline": head}}
     platforms = [name for name, rule in (("facebook", r"\b(facebook|fb)\b"), ("instagram", r"\b(instagram|insta|ig)\b")) if re.search(rule, low)]
     tags = [] if own else [t for t in (re.sub(r"\W", "", str(x).title()) for x in (*d["products"][:1], *d["locations"][:1])) if 2 <= len(t) <= 40]
     return {"platforms": platforms, "right_away": bool(re.search(NOW, low)), "date": day.isoformat() if day else "", "time": clock, "own_words": own, "format": "reel" if reel else "image", "caption": caption[:1800], "hashtags": tags,
-            "design": {"image": {"template": "photo", "photo_id": photo} if photo and not reel else {"template": "statement", "headline": head}, "scenes": scenes if reel else []}, "alt_text": "" if photo else head}
+            "design": design, "alt_text": "" if photo else head}

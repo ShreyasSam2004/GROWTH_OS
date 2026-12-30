@@ -175,7 +175,7 @@ function Detail({ c }: { c: CampaignDetail }) {
             <ul className="divide-y">
               {grouped(c.posts).map((g) => (
                 <li key={g.key} className="flex items-start gap-4 py-3 first:pt-0 last:pb-0">
-                  <Thumb id={g.first.media_id} format={g.first.format} alt={g.first.alt_text} className="w-20 shrink-0 rounded-md" />
+                  <Thumb id={g.first.media_id} job={g.first.media_job_id} format={g.first.format} alt={g.first.alt_text} className="w-20 shrink-0 rounded-md" />
                   <div className="min-w-0 text-sm">
                     <p className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                       {goesOut(g.first)}, {g.posts.map((p) => words(p.platform)).join(" and ")}

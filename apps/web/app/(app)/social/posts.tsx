@@ -5,9 +5,8 @@ import Link from "next/link";
 import { useState } from "react";
 
 import { useApp } from "@/components/app-context";
-import { Empty, Field, Load, Loading, Panel, Tag } from "@/components/bits";
-import { SchemaForm, type Schema } from "@/components/schema-form";
-import { goesOut, grouped, PostState, Thumb, type Group } from "@/components/social";
+import { Empty, Field, Load, Panel, Tag } from "@/components/bits";
+import { goesOut, grouped, NotMade, PostState, Thumb, type Group } from "@/components/social";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -17,6 +16,7 @@ import { clock, dateKey, fromField, num, toField, words } from "@/lib/format";
 import type { SocialOverview, SocialPost } from "@/lib/types";
 
 import { AskForPost } from "./ask-for-post";
+import { DesignEditor } from "./design-editor";
 
 const OPEN = ["draft", "scheduled", "failed"];
 
@@ -26,6 +26,15 @@ export function Posts({ d }: { d: SocialOverview }) {
   return (
     <div className="space-y-5">
       {can("campaigns") && <AskForPost d={d} />}
+      {!d.ai_media.connected && (
+        <p className="text-sm text-muted-foreground">
+          Pictures are designed from your colours and words. To have AI make the pictures and videos,{" "}
+          <Link href="/integrations" className="font-medium text-foreground underline underline-offset-4">
+            connect Google AI
+          </Link>
+          .
+        </p>
+      )}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="max-w-[65ch] text-sm text-muted-foreground">
           {d.in_force && d.policy.posts_per_week > 0
@@ -93,7 +102,7 @@ function Item({ g }: { g: Group }) {
   const sum = (k: "reach" | "engagements") => g.posts.reduce((n, x) => n + (x.metrics[k] ?? 0), 0);
   return (
     <li className="flex gap-4">
-      <Thumb id={p.media_id} format={p.format} alt={p.alt_text} className="w-24 shrink-0 self-start rounded-lg sm:w-28" />
+      <Thumb id={p.media_id} job={p.media_job_id} format={p.format} alt={p.alt_text} className="w-24 shrink-0 self-start rounded-lg sm:w-28" />
       <div className="min-w-0 flex-1 text-sm">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
           <span className="font-medium text-foreground">{goesOut(p, clock)}</span>
@@ -104,6 +113,7 @@ function Item({ g }: { g: Group }) {
         <p className="mt-1.5 line-clamp-3 max-w-[70ch] whitespace-pre-line">{p.caption}</p>
         <p className="mt-1 truncate text-xs text-muted-foreground">{p.hashtags.map((h) => `#${h}`).join(" ")}</p>
         {error && <p className="mt-1.5 text-destructive">{error}</p>}
+        {!p.media_id && p.media_job_id && <NotMade job={p.media_job_id} />}
         {sum("reach") > 0 && (
           <p className="mt-1.5 text-xs text-muted-foreground tabular-nums">
             {num(sum("reach"))} reached, {num(sum("engagements"))} engaged
@@ -158,11 +168,11 @@ function Item({ g }: { g: Group }) {
 
 export function EditPost({ posts, close, saved }: { posts: SocialPost[]; close: () => void; saved?: () => void }) {
   const p = posts[0];
-  const schema = useApi<Schema>("/social/design-schema");
   const [caption, setCaption] = useState(p.caption);
   const [tags, setTags] = useState(p.hashtags.join(" "));
   const [at, setAt] = useState(toField(p.scheduled_at));
   const [design, setDesign] = useState(p.design);
+  const [ready, setReady] = useState(false);
   const draft = posts.every((x) => x.status === "draft");
   const save = useAction(async () => {
     const body = { caption, hashtags: tags.split(/[\s,#]+/).filter(Boolean), design, ...(at !== toField(p.scheduled_at) ? { scheduled_at: fromField(at) } : {}) };
@@ -170,7 +180,7 @@ export function EditPost({ posts, close, saved }: { posts: SocialPost[]; close: 
   }, { success: saved ? undefined : draft ? "Saved. Send the plan for approval when ready." : "Saved and approved", onSuccess: () => (saved?.(), close()) });
   return (
     <Dialog open onOpenChange={(o) => !o && close()}>
-      <DialogContent className="sm:max-w-2xl">
+      <DialogContent className="sm:max-w-3xl">
         <DialogHeader>
           <DialogTitle>Edit post</DialogTitle>
           <DialogDescription>
@@ -195,9 +205,10 @@ export function EditPost({ posts, close, saved }: { posts: SocialPost[]; close: 
               <Input id="p-at" type="datetime-local" value={at} onChange={(e) => setAt(e.target.value)} required />
             </Field>
           </div>
-          {schema.data ? <SchemaForm schema={schema.data} value={design} onChange={setDesign} only={[p.format === "reel" ? "scenes" : "image"]} /> : <Loading rows={2} />}
-          <DialogFooter>
-            <Button type="submit" disabled={save.isPending || !schema.data}>
+          <DesignEditor post={p} value={design} onChange={setDesign} onReady={setReady} />
+          <DialogFooter className="sm:items-center">
+            {!draft && !ready && <p className="text-xs text-muted-foreground sm:mr-auto">{`Saving approves the ${p.format === "reel" ? "video" : "picture"}, so it has to be finished first.`}</p>}
+            <Button type="submit" disabled={save.isPending || (!draft && !ready)}>
               {save.isPending ? (p.format === "reel" ? "Making the video…" : "Saving…") : draft ? "Save" : "Save and approve"}
             </Button>
           </DialogFooter>
@@ -259,7 +270,7 @@ function NewPlan() {
           </fieldset>
           <DialogFooter>
             <Button type="submit" disabled={make.isPending}>
-              {make.isPending ? "Writing and drawing…" : "Make the plan"}
+              {make.isPending ? "Writing the posts…" : "Make the plan"}
             </Button>
           </DialogFooter>
         </form>

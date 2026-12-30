@@ -342,8 +342,24 @@ def fill_calendar(db: Session) -> Approval | None:
     a = camp.request_approval(db, c, by="autopilot")
     if p.publish == "ask":
         return None
+    if camp.unfinished(db, a.payload):
+        a.result = {"standing": True}  # `go_on` approves it when the pictures are finished
+        return None
     camp.approve_by_policy(db, a, f"Allowed by your standing permission of {standing.decided_at:%d %B %Y}")
     return a
+
+
+def go_on(db: Session, campaign_ids: list[uuid.UUID]) -> list[Approval]:
+    """Approve plans that only waited for their pictures, if the owner's permission is still in force."""
+    got = permission(db)
+    if got is None or got[0].publish != "auto":
+        return []
+    out = []
+    for a in db.scalars(select(Approval).where(Approval.subject_id.in_(campaign_ids), Approval.status == "pending")):
+        if a.result.get("standing") and not camp.unfinished(db, a.payload):
+            camp.approve_by_policy(db, a, f"Allowed by your standing permission of {got[1].decided_at:%d %B %Y}")
+            out.append(a)
+    return out
 
 
 def draft_campaign(db: Session) -> Approval | None:

@@ -214,6 +214,32 @@ def request_approval(db: Session, subject: Campaign | LandingPage, *, run_id: uu
     return a
 
 
+def unfinished(db: Session, payload: dict[str, Any]) -> str:
+    """Why this cannot be approved yet: a picture or video in it is still being made, or could not be made."""
+    from growthos.models import MediaJob
+
+    content = payload.get("content") or {}
+    ids = {x["media_job"] for x in (*(payload.get("posts") or []), content, *(content.get("variants") or [])) if x.get("media_job") and not x.get("media_id")}
+    if not ids:
+        return ""
+    states = set(db.scalars(select(MediaJob.status).where(MediaJob.id.in_(map(uuid.UUID, ids)))))
+    if states <= {"queued", "making", "done"} and states:
+        return "The pictures or videos are still being made. You can approve this as soon as you can see them."
+    return "A picture or video could not be made. Open it to try again, or choose another kind of picture."
+
+
+def refresh_approval(db: Session, c: Campaign) -> Approval | None:
+    """Bring a waiting request up to date once its pictures exist. Nobody could approve it until now."""
+    db.flush()
+    a = db.scalar(select(Approval).where(Approval.subject_id == c.id, Approval.status == "pending").with_for_update())
+    if a is None or not unfinished(db, a.payload):
+        return None
+    a.payload = snapshot(db, c)
+    a.payload_hash = content_hash(a.payload)
+    db.flush()
+    return a
+
+
 def _check_meta(db: Session, c: Campaign) -> None:
     """Meta's rules, checked before the owner is asked to approve anything."""
     from growthos.services import meta_ads, social
@@ -268,6 +294,8 @@ def decide(db: Session, approval_id: uuid.UUID, approve: bool, *, user_id: uuid.
     if a.status != "pending":
         raise Conflict(f"This was already {a.status}")
     subject = subject_of(db, a)
+    if approve and (why := unfinished(db, a.payload)):
+        raise Conflict(why)
     if approve and content_hash(snapshot(db, subject)) != a.payload_hash:
         raise Conflict("The content changed after this was submitted. Review the new version.")
     if approve and isinstance(subject, Campaign) and subject.channel in ADS and subject.landing_page_id:

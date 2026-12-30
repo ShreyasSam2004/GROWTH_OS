@@ -468,7 +468,7 @@ def create_referral(ctx: ToolContext, a: CreateReferral) -> dict[str, Any]:
 
 
 class CreateSocial(Args):
-    """Plan organic Facebook and Instagram posts and reels: captions, hashtags, branded pictures, videos and posting times. After approval they are published automatically at those times."""
+    """Plan organic Facebook and Instagram posts and reels: captions, hashtags, AI-made pictures and videos in the brand's colours, and posting times. After approval they are published automatically at those times."""
     name: str = Field(max_length=100)
     theme: str = Field(max_length=300, description="What these posts should help with, and for whom")
     posts: int = Field(default=4, ge=1, le=12)

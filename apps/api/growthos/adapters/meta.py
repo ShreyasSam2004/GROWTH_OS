@@ -192,7 +192,8 @@ class MetaSocial(_Meta):
             if not self.ig:
                 raise Invalid("No Instagram business account is linked to your Facebook Page")
             media = {"image_url": spec.media_url, "alt_text": spec.alt_text[:1000]} if spec.format == "image" else {"media_type": "REELS", "video_url": spec.media_url, "share_to_feed": True}
-            return self._page_req("POST", f"{self.ig}/media", json={**media, "caption": spec.text}, idempotent=True, timeout=60)["id"]
+            label = {"is_ai_generated": True} if spec.ai else {}
+            return self._page_req("POST", f"{self.ig}/media", json={**media, **label, "caption": spec.text}, idempotent=True, timeout=60)["id"]
         if spec.format == "image":
             return ""  # a Page photo is one call, made by publish()
         video = self._page_req("POST", f"{self.page}/video_reels", json={"upload_phase": "start"}, idempotent=True)["video_id"]
@@ -226,9 +227,20 @@ class MetaSocial(_Meta):
         if spec.format == "image":
             r = self._page_req("POST", f"{self.page}/photos", json={"url": spec.media_url, "caption": spec.text, "published": True, "alt_text_custom": spec.alt_text[:1000]}, idempotent=False, timeout=60)
             ref = r.get("post_id") or r["id"]
-            return Published(ref, self._link(ref, "permalink_url"))
-        self._page_req("POST", f"{self.page}/video_reels", json={"upload_phase": "finish", "video_id": container, "video_state": "PUBLISHED", "description": spec.text}, idempotent=False, timeout=60)
+            return Published(ref, self._link(ref, "permalink_url"), self._label(ref, spec))
+        label = {"is_ai_generated": True} if spec.ai else {}
+        self._page_req("POST", f"{self.page}/video_reels", json={"upload_phase": "finish", "video_id": container, "video_state": "PUBLISHED", "description": spec.text, **label}, idempotent=False, timeout=60)
         return Published(container, self._link(container, "permalink_url"))
+
+    def _label(self, ref: str, spec: PostSpec) -> str:
+        """Facebook takes its AI label for a photo only as a change to the finished post. Returns what is left to do."""
+        if not spec.ai:
+            return ""
+        try:
+            self._page_req("POST", ref, json={"is_ai_generated": True}, idempotent=True)
+        except ProviderError:
+            return "Facebook did not accept its AI label for this post. The words \u201cMade with AI\u201d are on the picture. Open the post on Facebook and turn on the AI label there too."
+        return ""
 
     def _link(self, ref: str, field: str) -> str:
         try:
@@ -251,7 +263,8 @@ class MetaSocial(_Meta):
         recent = datetime.now(UTC) - timedelta(hours=3)
         for m in self._page_req("GET", f"{self.page}/photos", params={"type": "uploaded", "fields": "id,name,link,created_time,page_story_id", "limit": 15}).get("data", []):
             if _same(m.get("name") or "", spec.text) and datetime.fromisoformat(m["created_time"]) > recent:
-                return Published(m.get("page_story_id") or m["id"], m.get("link", ""))
+                ref = m.get("page_story_id") or m["id"]
+                return Published(ref, m.get("link", ""), self._label(ref, spec))
         return None
 
     def insights(self, platform: str, format_: str, ref: str) -> dict[str, int]:

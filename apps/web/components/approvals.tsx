@@ -13,6 +13,7 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { api, useAction } from "@/lib/api";
 import { channelName, inr } from "@/lib/format";
+import { useJobs, waitingFor } from "@/lib/media-jobs";
 import type { Approval } from "@/lib/types";
 
 /** One decision: what will happen, what it costs, exactly what goes out, then yes or no. */
@@ -27,6 +28,8 @@ export function ApprovalCard({ a, open: initial = false }: { a: Approval; open?:
   });
   const retry = useAction(() => api(`/approvals/${a.id}/retry`, { method: "POST" }), { success: "Ready for a fresh decision" });
   const pending = a.status === "pending";
+  const waiting = useJobs(pending ? waitingFor(a.payload) : []);
+  const failed = waiting.some((j) => j?.status === "failed");
   const standing = a.kind === "autopilot" || a.kind === "email_repeat";
   const channel = standing ? a.kind : (a.payload.channel ?? "landing_page");
   const href = a.kind === "email_repeat" ? "/email" : a.kind === "autopilot" ? "/social?tab=autopilot" : a.subject_type === "campaign" ? `/campaigns/${a.subject_id}` : `/campaigns/pages/${a.subject_id}`;
@@ -51,7 +54,7 @@ export function ApprovalCard({ a, open: initial = false }: { a: Approval; open?:
                 <X aria-hidden />
                 Decline
               </Button>
-              <Button onClick={() => decide.mutate(true)} disabled={decide.isPending}>
+              <Button onClick={() => decide.mutate(true)} disabled={decide.isPending || waiting.length > 0}>
                 <Check aria-hidden />
                 {decide.isPending ? "Approving…" : "Approve"}
               </Button>
@@ -68,6 +71,11 @@ export function ApprovalCard({ a, open: initial = false }: { a: Approval; open?:
         <p className="mx-5 mb-4 flex items-start gap-2 rounded-lg bg-destructive/5 px-3 py-2 text-sm">
           <AlertTriangle className="mt-0.5 size-4 shrink-0 text-destructive" aria-hidden />
           {a.result.error}
+        </p>
+      )}
+      {waiting.length > 0 && (
+        <p role="status" className="px-5 pb-4 text-sm text-attention">
+          {failed ? "A picture or video could not be made. Open the details to try again, or choose another kind of picture." : "The AI is still making the pictures. You can approve this as soon as you can see them."}
         </p>
       )}
       {pending && !can("approve") && <p className="px-5 pb-4 text-sm text-muted-foreground">An owner or admin needs to decide this.</p>}

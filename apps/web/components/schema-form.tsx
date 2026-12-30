@@ -19,15 +19,16 @@ export type Schema = {
 type Obj = Record<string, unknown>;
 
 const LABEL: Record<string, string> = {
-  negative_keywords: "Never show for", keywords: "Show when people search for", primary_text: "Main text", cta: "Button", design: "Picture", template: "Layout", headline: "Headline", points: "Points", footer: "Small text at the bottom", scenes: "Scenes", variants: "More versions to compare", audiences: "Audiences to compare",
+  negative_keywords: "Never show for", keywords: "Show when people search for", primary_text: "Main text", cta: "Button", design: "Picture", template: "Layout", headline: "Headline", points: "Points", footer: "Small text at the bottom", scenes: "Scenes", clip: "Video", scene: "What it shows", sound: "Sound", seconds: "Length in seconds", variants: "More versions to compare", audiences: "Audiences to compare",
   areas: "Areas", age_min: "Youngest age", age_max: "Oldest age", special_category: "Special category under Meta's rules",
   follow_ups: "Follow-ups if there is no reply", after_days: "Days to wait", referrer_reward: "Your customer gets", friend_reward: "Their friend gets", faqs: "Questions and answers", meta_description: "Search result description",
   show_estimator: "Show the calculator", subheadline: "Sub-headline", body: "Text", posts: "Posts",
 };
 
 /** Set by the server, or only useful for one layout. */
-const HIDDEN = new Set(["media_id", "image_hash", "image_brief"]);
-const shown = (key: string, value: Obj) => !HIDDEN.has(key) && !(key === "photo_id" && value.template !== "photo") && !(key === "points" && value.template !== undefined && value.template !== "checklist");
+const HIDDEN = new Set(["media_id", "media_job", "image_hash", "image_brief", "take"]);
+const CHOICE: Record<string, string> = { ai: "AI picture", statement: "One statement", photo: "Your own photo" };
+export const shown = (key: string, value: Obj) => !HIDDEN.has(key) && !(key === "scene" && value.template !== undefined && value.template !== "ai") && !(key === "photo_id" && value.template !== "photo") && !(key === "points" && value.template !== undefined && value.template !== "checklist");
 
 /** What a new, empty value of this shape looks like. */
 export function blank(s: Schema, defs: Record<string, Schema> = s.$defs ?? {}): unknown {
@@ -80,7 +81,7 @@ function Node({ name, schema, defs, value, onChange }: { name: string; schema: S
         <NativeSelect id={id} value={String(value ?? "")} onChange={(e) => onChange(e.target.value)}>
           {s.enum.map((o) => (
             <option key={o} value={o}>
-              {words(o.toLowerCase())}
+              {CHOICE[o] ?? words(o.toLowerCase())}
             </option>
           ))}
         </NativeSelect>

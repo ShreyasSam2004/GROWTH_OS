@@ -21,18 +21,22 @@ from growthos.models import (
     Conversation,
     Evidence,
     Lead,
+    MediaJob,
     Message,
     Organization,
     SimEvent,
+    SocialPost,
     WebhookEvent,
 )
 from growthos.services import (
+    ai_media,
     appointments,
     autopilot,
     campaigns,
     email_marketing,
     followups,
     inbound,
+    meta_ads,
     optimiser,
     simulator,
     social,
@@ -98,6 +102,19 @@ def send_campaign(org_id: uuid.UUID, campaign_id: uuid.UUID) -> None:
 def publish_post(org_id: uuid.UUID, post_id: uuid.UUID) -> None:
     with tenant_session(org_id) as db:
         social.publish(db, post_id)
+
+
+def make_media(org_id: uuid.UUID, job_id: uuid.UUID) -> None:
+    """Have one picture or video made, then let whatever waited for it go on."""
+    with tenant_session(org_id) as db:
+        job = ai_media.make(db, job_id) or db.get(MediaJob, job_id)  # one that is done already may still have something waiting
+        if job is None or job.status != "done":
+            return
+        plans = list(db.scalars(select(SocialPost.campaign_id).where(SocialPost.media_job_id == job.id).distinct()))
+        social.media_ready(db, job)
+        meta_ads.media_ready(db, job)
+        for a in autopilot.go_on(db, plans):
+            enqueue(db, "execute_approval", a.id)
 
 
 def process_webhook(org_id: uuid.UUID, event_id: uuid.UUID) -> None:
@@ -172,6 +189,8 @@ def recover(org_id: uuid.UUID) -> None:
         for e in db.scalars(select(WebhookEvent).where(WebhookEvent.status.in_(("received", "failed")), WebhookEvent.attempts < 5,
                                                        WebhookEvent.created_at < t - timedelta(minutes=1)).limit(50)):
             enqueue(db, "process_webhook", e.id)
+        for job_id in ai_media.sweep(db):
+            enqueue(db, "make_media", job_id)
 
 
 def hourly(org_id: uuid.UUID) -> None:
@@ -247,4 +266,4 @@ def for_every_org(job: Callable[[uuid.UUID], Any]) -> None:
             log.exception("%s failed for organisation %s", job.__name__, org_id)
 
 
-JOBS: dict[str, Callable[..., Any]] = {f.__name__: f for f in (run_agent, email_repeats, execute_approval, send_campaign, publish_post, process_webhook, tick, recover, hourly, retention)}
+JOBS: dict[str, Callable[..., Any]] = {f.__name__: f for f in (run_agent, email_repeats, execute_approval, send_campaign, publish_post, make_media, process_webhook, tick, recover, hourly, retention)}

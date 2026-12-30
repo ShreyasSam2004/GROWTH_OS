@@ -71,11 +71,22 @@ Tagword = Annotated[str, StringConstraints(strip_whitespace=True, pattern=r"^#?\
 
 class ImageDesign(Content):
     """What a branded picture says. Colours, logo and layout come from the brand kit."""
-    template: Literal["statement", "checklist", "question", "photo"] = "statement"
+    template: Literal["ai", "statement", "checklist", "question", "photo"] = "statement"
+    scene: str = Field(default="", max_length=600)  # ai only: what the image model should show
     headline: str = Field(default="", max_length=90)
     points: list[Line] = Field(default_factory=list, max_length=5)
     footer: str = Field(default="", max_length=60)
     photo_id: str = Field(default="", max_length=40)  # one of the owner's own uploaded photos
+    take: int = Field(default=1, ge=1, le=99)  # ai only: raised to ask for another version of the same scene
+
+
+class Clip(Content):
+    """A short video with sound, made by the video model in one continuous shot."""
+    scene: str = Field(default="", max_length=900)
+    sound: str = Field(default="", max_length=160)
+    headline: str = Field(default="", max_length=60)
+    seconds: int = Field(default=8, ge=4, le=12)
+    take: int = Field(default=1, ge=1, le=99)
 
 
 class Scene(Content):
@@ -85,6 +96,7 @@ class Scene(Content):
 
 class PostDesign(Content):
     image: ImageDesign = Field(default_factory=ImageDesign)
+    clip: Clip = Field(default_factory=Clip)
     scenes: list[Scene] = Field(default_factory=list, max_length=6)
 
 
@@ -103,9 +115,12 @@ class PlannedPost(Content):
 
     @model_validator(mode="after")
     def _complete(self) -> "PlannedPost":
-        if self.format == "reel" and len(self.design.scenes) < 2:
-            raise ValueError("a reel needs at least two scenes")
-        if self.format == "image" and self.design.image.template != "photo" and not self.design.image.headline.strip():
+        image = self.design.image
+        if self.format == "reel" and not self.design.clip.scene.strip() and len(self.design.scenes) < 2:
+            raise ValueError("describe the video, or write at least two scenes")
+        if self.format == "image" and image.template == "ai" and not image.scene.strip():
+            raise ValueError("describe what the picture should show")
+        if self.format == "image" and image.template not in ("photo", "ai") and not image.headline.strip():
             raise ValueError("write a headline for the picture")
         return self
 
@@ -140,6 +155,7 @@ class MetaVariant(Content):
     cta: CTA = "GET_QUOTE"
     design: ImageDesign = Field(default_factory=ImageDesign)
     media_id: str = Field(default="", max_length=40)  # set by the server when the picture is made
+    media_job: str = Field(default="", max_length=40)  # set by the server while the picture is being made
 
 
 class MetaAudience(Content):
@@ -164,6 +180,7 @@ class MetaAdsContent(Content):
     image_hash: str = Field(default="", max_length=200)  # optional: a picture already in the Meta image library
     design: ImageDesign = Field(default_factory=ImageDesign)
     media_id: str = Field(default="", max_length=40)
+    media_job: str = Field(default="", max_length=40)
     variants: list[MetaVariant] = Field(default_factory=list, max_length=3)  # further versions that run beside the first
     audiences: list[MetaAudience] = Field(default_factory=list, max_length=3)
     special_category: Literal["NONE", "HOUSING", "EMPLOYMENT", "CREDIT", "FINANCIAL_PRODUCTS_SERVICES"] = "NONE"

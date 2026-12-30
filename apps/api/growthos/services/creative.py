@@ -1,12 +1,11 @@
-"""Branded pictures and short videos, drawn here from the words the owner approves.
+"""Finished pictures and short videos, in the business's brand.
 
-Everything is typography, simple shapes, the brand's colours and the owner's own photos. Nothing is generated
-that could pass for a photograph of real work.
+The scene comes from the image and video AI (see ai_media), from the owner's own photos, or is drawn here from
+simple shapes. The words, name and logo are always drawn here, because models misspell them. Whatever shows
+something an AI made says so on the picture itself, for as long as the video runs.
 """
 import io
-import logging
 import re
-import subprocess
 import tempfile
 import unicodedata
 import uuid
@@ -20,22 +19,26 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
+from growthos.core import ffmpeg
 from growthos.core.db import org_of
-from growthos.core.errors import DomainError, Invalid
+from growthos.core.errors import Invalid
 from growthos.core.security import content_hash
-from growthos.models import MediaAsset
+from growthos.models import MediaAsset, MediaJob
+from growthos.services import ai_media
 from growthos.services.common import get_or_404, get_org
-from growthos.services.content import ImageDesign, Scene
-
-log = logging.getLogger(__name__)
+from growthos.services.content import Clip, ImageDesign, Scene
 
 ASSETS = Path(__file__).parents[1] / "assets"
 POST, SQUARE, REEL = (1080, 1350), (1080, 1080), (1080, 1920)
 DEFAULT_PRIMARY, DEFAULT_ACCENT = "#14573f", "#f2b134"
 PAPER, DARK, LIGHT = "#f6f5ef", "#13211b", "#ffffff"
-VERSION = 1  # part of every fingerprint: raise it when the drawing changes, so new requests are drawn again
+VERSION = 2  # part of every fingerprint: raise it when the drawing changes, so new requests are drawn again
 MAX_UPLOAD = 12 * 1024 * 1024
-FPS = 30
+LABEL, SAMPLE = "Made with AI", "Sample, not made by AI"
+# The same statement in the form Facebook and Instagram read from the file itself (IPTC digital source type).
+AI_XMP = (b'<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?><x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" '
+          b'xmlns:Iptc4xmpExt="http://iptc.org/std/Iptc4xmpExt/2008-02-29/" Iptc4xmpExt:DigitalSourceType="http://cv.iptc.org/newscodes/digitalsourcetype/compositeWithTrainedAlgorithmicMedia"/>'
+          b'</rdf:RDF></x:xmpmeta><?xpacket end="w"?>')
 Image.MAX_IMAGE_PIXELS = 50_000_000
 
 
@@ -285,6 +288,71 @@ def draw_picture(design: ImageDesign, brand: Brand, size: tuple[int, int], *, ph
     return img
 
 
+def _shade(size: tuple[int, int], colour: str, stops: list[tuple[int, float]]) -> Image.Image:
+    """A colour over the whole frame whose strength changes from top to bottom, so words stay readable on any picture."""
+    h = size[1]
+    column = Image.new("L", (1, h))
+    for y in range(h):
+        after = next((i for i, (at, _) in enumerate(stops) if at >= y), len(stops) - 1)
+        (y0, a0), (y1, a1) = stops[max(0, after - 1)], stops[after]
+        share = 1 if y1 <= y0 else min(1, max(0, (y - y0) / (y1 - y0)))
+        column.putpixel((0, y), round(255 * (a0 + (a1 - a0) * share)))
+    layer = Image.new("RGBA", size, (*_rgb(colour), 0))
+    layer.putalpha(column.resize(size))
+    return layer
+
+
+def _pill(d: ImageDraw.ImageDraw, x: int, y: int, text: str) -> None:
+    f = _font("text", 28, 600)
+    d.rounded_rectangle((x, y, x + round(f.getlength(text)) + 40, y + 52), 26, fill=DARK)
+    d.text((x + 20, y + 26), text, font=f, fill=LIGHT, anchor="lm")
+
+
+def _deep(brand: Brand) -> str:
+    """The main colour, or a dark neutral when white words could not be read on it."""
+    return brand.primary if contrast(LIGHT, brand.primary) >= 4.5 else DARK
+
+
+def draw_over(shot: Image.Image, design: ImageDesign, brand: Brand, size: tuple[int, int], label: str, logo: Image.Image | None = None) -> Image.Image:
+    """An AI picture over the full frame, with the words on a shade of the brand's colour."""
+    w, h = size
+    m = 72
+    head, foot = check_words(design.headline), check_words(design.footer)
+    title = _fit(head, w - 2 * m, round(h * .24), face="display", most=104, least=50, weight=750, leading=1.05) if head else None
+    note = _fit(foot, w - 2 * m, 90, most=36, least=28, weight=500, leading=1.3) if foot else None
+    top = h - 176 - (title.height if title else 0) - (note.height + 18 if note else 0)
+    img = ImageOps.fit(shot.convert("RGB"), size, Image.Resampling.LANCZOS, centering=(.5, .4)).convert("RGBA")
+    img.alpha_composite(_shade(size, _deep(brand), [(top - 220, 0), (top, .72), (h, .92)] if title or note else [(h - 300, 0), (h - 90, .7), (h, .8)]))
+    d = ImageDraw.Draw(img)
+    y = top
+    if title:
+        d.rectangle((m, top - 34, m + 96, top - 24), fill=brand.accent)
+        y = _draw(d, title, m, top, LIGHT)
+    if note:
+        _draw(d, note, m, y + 18, LIGHT)
+    _signature(img, d, brand, logo, m, h - 84, LIGHT, plate=True)
+    _pill(d, m - 24, 48, label)
+    return img.convert("RGB")
+
+
+def draw_cover(headline: str, brand: Brand, label: str, logo: Image.Image | None = None) -> Image.Image:
+    """The words that lie over a video. Facebook and Instagram cover the top and bottom edges with their buttons."""
+    w, h = REEL
+    m = 84
+    head = check_words(headline)
+    title = _fit(head, w - 2 * m, 330, face="display", most=112, least=56, weight=750, leading=1.05) if head else None
+    foot = h - 420
+    end = 334 + (title.height if title else 0)
+    img = _shade(REEL, _deep(brand), [(0, .5), (end, .5), (end + 200, 0)])
+    img.alpha_composite(_shade(REEL, _deep(brand), [(foot - 200, 0), (foot, .5), (h, .5)]))
+    d = ImageDraw.Draw(img)
+    _pill(d, m, 252, label)
+    if title:
+        _draw(d, title, m, 334, LIGHT)
+    _signature(img, d, brand, logo, m, foot, LIGHT, plate=True)
+    return img
+
+
 def draw_scene(scene: Scene, brand: Brand, index: int, total: int, *, text: bool, logo: Image.Image | None = None) -> Image.Image:
     """One still of a reel. The middle of the frame holds the words: Facebook and Instagram cover the edges."""
     w, h = REEL
@@ -317,22 +385,15 @@ def draw_scene(scene: Scene, brand: Brand, index: int, total: int, *, text: bool
 # ---------------------------------------------------------------- video
 
 
-def _ffmpeg() -> str:
-    import imageio_ffmpeg
-
-    return imageio_ffmpeg.get_ffmpeg_exe()
-
-
 def make_video(frames: list[tuple[Image.Image, float]]) -> tuple[bytes, float]:
-    """Join stills with short transitions into the format Facebook and Instagram ask for: H.264, 30 frames a
-    second, closed groups of pictures, and a stereo AAC track, which here is silent."""
+    """Join stills with short transitions. The sound track is silent."""
     fade = .35
     with tempfile.TemporaryDirectory(prefix="growthos-reel-") as tmp:
         args: list[str] = []
         for i, (img, seconds) in enumerate(frames):
             path = Path(tmp) / f"{i:02d}.png"
             img.save(path, compress_level=1)
-            args += ["-loop", "1", "-framerate", str(FPS), "-t", f"{seconds + fade:.2f}", "-i", str(path)]
+            args += ["-loop", "1", "-framerate", str(ffmpeg.FPS), "-t", f"{seconds + fade:.2f}", "-i", str(path)]
         chain, last, at = [], "0:v", 0.0
         for i in range(1, len(frames)):
             at += frames[i - 1][1]
@@ -341,25 +402,38 @@ def make_video(frames: list[tuple[Image.Image, float]]) -> tuple[bytes, float]:
         total = sum(s for _, s in frames)
         chain.append(f"[{last}]format=yuv420p[out]")
         out = Path(tmp) / "reel.mp4"
-        cmd = [_ffmpeg(), "-hide_banner", "-loglevel", "error", "-y", *args, "-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=48000",
-               "-filter_complex_threads", "2", "-filter_complex", ";".join(chain), "-map", "[out]", "-map", f"{len(frames)}:a", "-t", f"{total:.2f}",
-               "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-profile:v", "high", "-r", str(FPS), "-g", str(FPS * 2), "-keyint_min", str(FPS * 2),
-               "-sc_threshold", "0", "-flags", "+cgop", "-threads", "2", "-c:a", "aac", "-b:a", "128k", "-ar", "48000", "-movflags", "+faststart", str(out)]
-        try:
-            subprocess.run(cmd, check=True,  # noqa: S603  (our own program and arguments, no shell)
-                           capture_output=True, timeout=150, stdin=subprocess.DEVNULL)
-        except (subprocess.SubprocessError, OSError) as e:
-            log.error("ffmpeg failed: %s", (getattr(e, "stderr", None) or b"")[-600:].decode(errors="replace") or type(e).__name__)
-            raise DomainError("The video could not be made. Try again, or use a picture instead.") from e
+        ffmpeg.run([*args, *ffmpeg.SILENCE, "-filter_complex_threads", "2", "-filter_complex", ";".join(chain), "-map", "[out]", "-map", f"{len(frames)}:a", "-t", f"{total:.2f}", *ffmpeg.H264, *ffmpeg.AAC, str(out)])
         return out.read_bytes(), total
+
+
+def finish_clip(raw: bytes, cover: Image.Image) -> tuple[bytes, float, bytes]:
+    """Put the words over a video from the model and bring it to the size and format Meta asks for. Its sound is
+    kept. Returns the video, its length and a still."""
+    with tempfile.TemporaryDirectory(prefix="growthos-clip-") as tmp:
+        src, layer, out, still = (Path(tmp) / n for n in ("in.mp4", "words.png", "reel.mp4", "still.png"))
+        src.write_bytes(raw)
+        cover.save(layer, compress_level=1)
+        found = ffmpeg.probe(src)
+        w, h = REEL
+        ffmpeg.run(["-i", str(src), "-i", str(layer), *([] if found.sound else ffmpeg.SILENCE), "-filter_complex_threads", "2",
+                    "-filter_complex", f"[0:v]scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},setsar=1,fps={ffmpeg.FPS}[v];[v][1:v]overlay=0:0,format=yuv420p[out]",
+                    "-map", "[out]", "-map", "0:a:0" if found.sound else "2:a", *(["-af", "apad"] if found.sound else []), "-t", f"{found.seconds:.2f}", "-map_metadata", "-1", "-metadata", f"comment={LABEL}",
+                    *ffmpeg.H264, *ffmpeg.AAC, str(out)], timeout=300)
+        ffmpeg.run(["-ss", f"{min(1.0, found.seconds / 2):.2f}", "-i", str(out), "-frames:v", "1", str(still)])
+        buf = io.BytesIO()
+        with Image.open(still) as img:
+            img.convert("RGB").resize((540, 960), Image.Resampling.LANCZOS).save(buf, "JPEG", quality=85)
+        return out.read_bytes(), found.seconds, buf.getvalue()
 
 
 # ---------------------------------------------------------------- storage
 
 
-def _store(db: Session, *, kind: str, name: str, mime: str, size: tuple[int, int], data: bytes, spec: str, seconds: float = 0, poster: bytes | None = None) -> MediaAsset:
+def _store(db: Session, *, kind: str, name: str, mime: str, size: tuple[int, int], data: bytes, spec: str, seconds: float = 0, poster: bytes | None = None,
+           made: MediaAsset | None = None) -> MediaAsset:
+    """`made` is what the AI returned, if this shows any of it."""
     db.execute(insert(MediaAsset).values(org_id=org_of(db), kind=kind, name=name[:120], mime=mime, width=size[0], height=size[1], seconds=seconds,
-                                         data=data, poster=poster, spec_hash=spec).on_conflict_do_nothing())
+                                         data=data, poster=poster, spec_hash=spec, ai=made is not None, simulated=made is not None and made.simulated).on_conflict_do_nothing())
     return db.scalars(select(MediaAsset).where(MediaAsset.kind == kind, MediaAsset.spec_hash == spec)).one()
 
 
@@ -381,9 +455,23 @@ def _logo(db: Session, brand: Brand) -> Image.Image | None:
     return _open(db, brand.logo_id, "logo", "Your logo") if brand.logo_id else None
 
 
-def picture(db: Session, design: ImageDesign, size: tuple[int, int] = POST) -> MediaAsset:
-    """The picture for a design. The same words, brand and size always give the same row."""
+def picture(db: Session, design: ImageDesign, size: tuple[int, int] = POST, *, order: bool = True) -> MediaAsset | MediaJob:
+    """The picture for a design, or the order it waits for. The same words, brand and size always give the same row."""
     brand = brand_of(db)
+    if design.template == "ai":
+        if not design.scene.strip():
+            raise Invalid("Describe what the picture should show")
+        check_words(f"{design.headline} {design.footer}")  # before paying for a picture they cannot go on
+        got = ai_media.source(db, "image", ai_media.picture_prompt(db, design.scene), "1:1" if size == SQUARE else "4:5", take=design.take, order=order)
+        if isinstance(got, MediaJob):
+            return got
+        spec = content_hash([VERSION, got.spec_hash, design.headline, design.footer, brand.__dict__, size])
+        if row := _find(db, "image", spec):
+            return row
+        out = draw_over(Image.open(io.BytesIO(got.data)), design, brand, size, SAMPLE if got.simulated else LABEL, _logo(db, brand))
+        buf = io.BytesIO()
+        out.save(buf, "JPEG", quality=90, optimize=True, **({} if got.simulated else {"xmp": AI_XMP}))
+        return _store(db, kind="image", name=design.headline or "AI picture", mime="image/jpeg", size=size, data=buf.getvalue(), spec=spec, made=got)
     spec = content_hash([VERSION, design.model_dump(), brand.__dict__, size])
     if row := _find(db, "image", spec):
         return row
@@ -392,6 +480,20 @@ def picture(db: Session, design: ImageDesign, size: tuple[int, int] = POST) -> M
     buf = io.BytesIO()
     img.save(buf, "JPEG", quality=90, optimize=True)
     return _store(db, kind="image", name=design.headline, mime="image/jpeg", size=size, data=buf.getvalue(), spec=spec)
+
+
+def clip(db: Session, c: Clip, *, order: bool = True) -> MediaAsset | MediaJob:
+    """A reel shot by the video model, with sound, or the order it waits for."""
+    brand = brand_of(db)
+    check_words(c.headline)
+    got = ai_media.source(db, "video", ai_media.video_prompt(db, c.scene, c.sound), "9:16", seconds=c.seconds, take=c.take, order=order)
+    if isinstance(got, MediaJob):
+        return got
+    spec = content_hash([VERSION, got.spec_hash, c.headline, brand.__dict__, REEL])
+    if row := _find(db, "reel", spec):
+        return row
+    data, seconds, still = finish_clip(got.data, draw_cover(c.headline, brand, SAMPLE if got.simulated else LABEL, _logo(db, brand)))
+    return _store(db, kind="reel", name=c.headline or "AI video", mime="video/mp4", size=REEL, data=data, spec=spec, seconds=seconds, poster=still, made=got)
 
 
 def reel(db: Session, scenes: list[Scene]) -> MediaAsset:
@@ -437,14 +539,16 @@ def upload(db: Session, kind: str, raw: bytes, name: str) -> MediaAsset:
     return _store(db, kind=kind, name=label, mime="image/png" if kind == "logo" else "image/jpeg", size=img.size, data=data, spec=content_hash(data.hex()))
 
 
-def prepare_ads(db: Session, content: dict[str, Any]) -> dict[str, Any]:
-    """Draw the picture for every version of an advert and note which one belongs to which."""
+def prepare_ads(db: Session, content: dict[str, Any], *, order: bool = True) -> dict[str, Any]:
+    """Make the picture for every version of an advert and note which one belongs to which. A picture that is still
+    being made leaves the number of its order instead."""
     def one(c: dict[str, Any]) -> dict[str, Any]:
         design = {**(c.get("design") or {})}
         design["headline"] = design.get("headline") or c["headline"]
-        c = {**c, "design": design, "media_id": ""}
+        c = {**c, "design": design, "media_id": "", "media_job": ""}
         if not c.get("image_hash"):
-            c["media_id"] = str(picture(db, ImageDesign.model_validate(design), SQUARE).id)
+            got = picture(db, ImageDesign.model_validate(design), SQUARE, order=order)
+            c["media_job" if isinstance(got, MediaJob) else "media_id"] = str(got.id)
         return c
 
     return {**one(content), "variants": [one(v) for v in content.get("variants") or []]}

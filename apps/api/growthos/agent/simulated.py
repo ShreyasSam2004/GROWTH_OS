@@ -434,7 +434,7 @@ def w_google(d: dict[str, Any]) -> dict[str, Any]:
 def w_meta(d: dict[str, Any]) -> dict[str, Any]:
     where, p, visit = ", ".join(d["areas"][:2]) or _place(d), _product(d), "visit"
     name, title = str(d["business"]), p[:1].upper() + p[1:]
-    out = {"primary_text": f"Thinking about {p.lower()} in {where}? {name} can {visit}, look at what would suit your place and give you a written quote. Ask us anything first. There is no obligation.",
+    out: dict[str, Any] = {"primary_text": f"Thinking about {p.lower()} in {where}? {name} can {visit}, look at what would suit your place and give you a written quote. Ask us anything first. There is no obligation.",
            "headline": _cut(f"{title} near you", 40), "description": "Request a visit", "cta": "GET_QUOTE", "image_brief": "", "image_hash": "",
            "design": {"template": "statement", "headline": _cut(f"{title}, explained at your place", 90), "footer": "A visit, clear answers and a written quote."},
            "variants": [
@@ -447,6 +447,10 @@ def w_meta(d: dict[str, Any]) -> dict[str, Any]:
     if len(d["areas"]) >= 2:
         half = max(1, len(d["areas"]) // 2)
         out["audiences"] = [{"name": _cut(" and ".join(a), 60), "areas": a, "age_min": 28, "age_max": 65} for a in (d["areas"][:half], d["areas"][half:])]
+    if d.get("ai_pictures"):
+        views = (f"A home in {where} in warm evening light, seen from the street.", "Two people at a kitchen table comparing two plain sheets of paper.", f"A visitor with a tape measure at the open gate of a house in {where}.")
+        for v, scene in zip((out, *out["variants"]), views, strict=True):
+            v["design"] = {"template": "ai", "scene": scene, "headline": v["design"]["headline"], "footer": v["design"].get("footer", "")}
     return out
 
 
@@ -481,11 +485,20 @@ def w_social_plan(d: dict[str, Any]) -> dict[str, Any]:
     low, tags = p.lower(), [re.sub(r"\W", "", x.title()) for x in (p, f"{p} {place}", place, str(d["industry"]))]
     tags = [t for t in dict.fromkeys(tags) if 2 <= len(t) <= 40][:5]
 
+    views = (f"A quiet street of homes in {place} in warm evening light, seen from across the road.", f"Two people at a table by a window, looking at a plain notebook together, in {place}.", f"Early morning over the roofs of {place}, with a soft sky.",
+             "A tidy desk with a cup of tea, a pen and a closed folder, in daylight.", f"A front door standing open onto a sunny path in {place}.", "Hands measuring a wall with a tape measure, close up, in soft light.")
+    shots = iter(views * 8)
+
     def picture(caption: str, template: str, headline: str, points: tuple[str, ...] = (), footer: str = "") -> dict[str, Any]:
         return {"platforms": d["platforms"], "format": "image", "caption": caption, "hashtags": tags, "alt_text": f"{headline}. {' '.join(points)}"[:400],
-                "design": {"image": {"template": template, "headline": _cut(headline, 90), "points": list(points), "footer": _cut(footer, 60)}, "scenes": []}}
+                "design": {"image": {"template": "ai", "scene": next(shots), "headline": _cut(headline, 90), "footer": _cut(footer, 60)} if d.get("ai_pictures")
+                           else {"template": template, "headline": _cut(headline, 90), "points": list(points), "footer": _cut(footer, 60)}}}
 
     def video(caption: str, headline: str, scenes: tuple[tuple[str, str], ...]) -> dict[str, Any]:
+        if d.get("ai_videos"):
+            scene = next(shots)
+            return {"platforms": d["platforms"], "format": "reel", "caption": caption, "hashtags": tags, "alt_text": f"A short video. {scene}"[:400],
+                    "design": {"clip": {"scene": f"{scene} The camera moves slowly to the right.", "sound": "Calm, light music and quiet street sounds", "headline": _cut(headline, 60), "seconds": 6}}}
         return {"platforms": d["platforms"], "format": "reel", "caption": caption, "hashtags": tags, "alt_text": f"A short text video: {'. '.join(a for a, _ in scenes)}"[:400],
                 "design": {"image": {"template": "statement", "headline": headline, "points": [], "footer": ""}, "scenes": [{"headline": _cut(a, 60), "text": _cut(b, 130)} for a, b in scenes]}}
 

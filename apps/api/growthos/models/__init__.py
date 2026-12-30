@@ -664,8 +664,10 @@ class MediaAsset(Tenant, Base):
     """A picture or video. Rows never change once written, so an approval that names one covers exact pixels."""
 
     __tablename__ = "media_assets"
-    __table_args__ = (one_of("kind", "image", "reel", "photo", "logo"), UniqueConstraint("org_id", "kind", "spec_hash"))
-    kind: Mapped[str]  # image and reel are made here; photo and logo are uploaded by the owner
+    __table_args__ = (one_of("kind", "image", "reel", "photo", "logo", "source"), UniqueConstraint("org_id", "kind", "spec_hash"))
+    # image and reel are finished work; photo and logo are uploaded by the owner; source is what the image and video
+    # AI returned, kept so that new words on the same picture cost nothing
+    kind: Mapped[str]
     name: Mapped[str] = mapped_column(default="")
     mime: Mapped[str]
     width: Mapped[int]
@@ -674,6 +676,24 @@ class MediaAsset(Tenant, Base):
     data: Mapped[bytes] = mapped_column(LargeBinary, deferred=True)
     poster: Mapped[bytes | None] = mapped_column(LargeBinary, deferred=True)  # a still from a reel
     spec_hash: Mapped[str]
+    ai: Mapped[bool] = mapped_column(default=False, server_default=text("false"))  # shows something an AI made
+    simulated: Mapped[bool] = mapped_column(default=False, server_default=text("false"))  # a demo stand-in, not real AI output
+
+
+class MediaJob(Tenant, Base):
+    """One picture or video ordered from the image and video AI. Each order is paid for, so it is never repeated on a guess."""
+
+    __tablename__ = "media_jobs"
+    __table_args__ = (one_of("kind", "image", "video"), one_of("status", "queued", "making", "done", "failed"), UniqueConstraint("org_id", "spec_hash"))
+    kind: Mapped[str]
+    spec_hash: Mapped[str]
+    prompt: Mapped[str]
+    shape: Mapped[str]  # aspect ratio, such as 4:5
+    seconds: Mapped[int] = mapped_column(default=0)
+    status: Mapped[str] = mapped_column(default="queued")
+    error: Mapped[str] = mapped_column(default="")
+    ordered_at: Mapped[datetime]
+    started_at: Mapped[datetime | None]
 
 
 class SocialPost(Tenant, Base):
@@ -692,6 +712,7 @@ class SocialPost(Tenant, Base):
     design: Mapped[dict[str, Any]] = jdict()
     alt_text: Mapped[str] = mapped_column(default="")
     media_id: Mapped[uuid.UUID | None] = ref("media_assets.id")
+    media_job_id: Mapped[uuid.UUID | None] = ref("media_jobs.id")  # set while the picture or video is still being made
     scheduled_at: Mapped[datetime]
     approved_hash: Mapped[str] = mapped_column(default="")  # what was approved. Anything else is refused at publishing time
     # Publishing takes several provider calls. `stage` says how far it got, so a lost worker never posts twice.

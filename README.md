@@ -4,7 +4,7 @@ A growth department for small businesses, run by an AI agent. The owner describe
 gives a goal in plain words. The agent researches the market, finds prospects, drafts campaigns and asks for approval.
 Once approved, GrowthOS launches them, answers enquiries, books visits, and reports cost, customers and revenue.
 
-On Facebook and Instagram it also plans, designs and publishes posts and reels, and improves adverts every day, inside limits
+On Facebook and Instagram it also plans and publishes posts and reels, with pictures and videos made by AI, and improves adverts every day, inside limits
 the owner sets once.
 
 For email, the owner says who to write to and what about. The agent finds new businesses or picks people already on file,

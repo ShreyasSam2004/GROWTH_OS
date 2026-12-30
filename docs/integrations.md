@@ -24,6 +24,13 @@ On your own machine, `ant auth login` also works for Claude in place of a key wh
 **Google Places**: business discovery. Enable *Places API (New)* and billing, create an API key and restrict it to that
 API. Place details from Google are deleted after their permitted storage period; results show Google Maps attribution.
 
+**Google AI (Gemini)**: makes the pictures and videos. Create an API key in Google AI Studio on a project with billing; these
+models have no free tier. At the prices of December 2026 a picture costs about ₹4.44 and a video about ₹6.16 a second, so
+about ₹49 for 8 seconds. Google bills you directly. GrowthOS counts each one towards the monthly data and AI limit and stops
+at that limit. If an answer is lost, the order counts as paid and is not repeated until you ask. **Test** only looks up the two
+models, which is free and does not prove that billing works. Descriptions are sent to Google; your photos and customer data
+are not. The owner can switch pictures or videos off under **Facebook & Instagram → Brand and account**.
+
 **Google Solar**: roof size and solar potential. Enable the *Solar API* on the same project. Many areas have no coverage.
 GrowthOS then says so and lets you type the roof area.
 

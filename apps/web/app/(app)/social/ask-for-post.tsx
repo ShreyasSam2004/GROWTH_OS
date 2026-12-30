@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { api, useAction, useApi } from "@/lib/api";
 import { dayTime, words } from "@/lib/format";
+import { useJobs, waitingFor } from "@/lib/media-jobs";
 import type { Approval, CampaignDetail, SocialOverview } from "@/lib/types";
 
 import { useUpload } from "./account";
@@ -55,7 +56,7 @@ export function AskForPost({ d }: { d: SocialOverview }) {
         placeholder="Post on Instagram tomorrow at 6 pm: We are closed for Pongal"
       />
       <p id="ask-post-hint" className="mt-2 text-xs text-muted-foreground">
-        Say where and when, then what it should say. You see the finished post before anything goes out.
+        Say where and when, then what it should say. You can also describe the picture, or ask for a video. You see the finished post before anything goes out.
       </p>
       <div className="mt-4 flex flex-wrap items-center gap-3">
         <Button type="submit" size="lg" disabled={ask.isPending || upload.busy || text.trim().length < 3}>
@@ -65,7 +66,7 @@ export function AskForPost({ d }: { d: SocialOverview }) {
         {photo && <Media id={photo} alt="" className="size-10 rounded-md object-cover" />}
         {d.photos.length > 0 && (
           <NativeSelect aria-label="Photo to use" className="w-48" value={photo} disabled={ask.isPending} onChange={(e) => setPhoto(e.target.value)}>
-            <option value="">No photo, design one</option>
+            <option value="">{d.ai_media.connected && d.ai_media.pictures ? "No photo, let AI make it" : "No photo, design one"}</option>
             {d.photos.map((p) => (
               <option key={p.id} value={p.id}>
                 {p.name}
@@ -87,7 +88,10 @@ function Preview({ made, update, done, back }: { made: Made; update: (m: Made) =
   const { can, demo, settings } = useApp();
   const [editing, setEditing] = useState(false);
   const campaign = useApi<CampaignDetail>(`/campaigns/${made.campaign_id}`);
-  const { posts = [], content } = made.approval.payload;
+  // While the AI makes the picture, the request on the server changes. Always show and approve that one.
+  const payload = campaign.data?.approvals.find((a) => a.id === made.approval.id)?.payload ?? made.approval.payload;
+  const waiting = useJobs(waitingFor(payload)).length > 0;
+  const { posts = [], content } = payload;
   const now = content?.timing === "now";
   const p = posts[0];
   const where = posts.map((x) => words(x.platform)).join(" and ");
@@ -103,12 +107,12 @@ function Preview({ made, update, done, back }: { made: Made; update: (m: Made) =
     <section aria-labelledby="your-post" className="rounded-xl border border-attention-line bg-card p-5">
       <div className="flex flex-wrap items-center gap-2">
         <h2 id="your-post" className="text-lg font-semibold">
-          Your post is ready to check
+          {waiting ? "Your post is being made" : "Your post is ready to check"}
         </h2>
         {demo && <Simulated>Simulated in demo</Simulated>}
       </div>
       <div className="mt-4 grid gap-6 sm:grid-cols-[15rem_minmax(0,1fr)]">
-        <Media id={p.media_id} format={p.format} alt={p.alt_text} className={`w-full max-w-60 rounded-lg ${p.format === "reel" ? "aspect-[9/16]" : "aspect-[4/5]"}`} />
+        <Media id={p.media_id} job={p.media_job} format={p.format} alt={p.alt_text} className={`w-full max-w-60 rounded-lg ${p.format === "reel" ? "aspect-[9/16]" : "aspect-[4/5]"}`} />
         <div className="flex min-w-0 flex-col items-start gap-4 text-sm">
           <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-5 gap-y-2">
             <dt className="text-muted-foreground">Where</dt>
@@ -128,7 +132,7 @@ function Preview({ made, update, done, back }: { made: Made; update: (m: Made) =
           {!can("approve") && <p className="text-muted-foreground">An owner or admin has been asked to approve this.</p>}
           <div className="flex flex-wrap gap-2">
             {can("approve") ? (
-              <Button size="lg" disabled={busy || editing} onClick={() => approve.mutate()}>
+              <Button size="lg" disabled={busy || editing || waiting} onClick={() => approve.mutate()}>
                 <Check aria-hidden />
                 {approve.isPending ? "Approving…" : now ? "Approve and post now" : "Approve and schedule"}
               </Button>

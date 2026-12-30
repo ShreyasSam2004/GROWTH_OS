@@ -11,7 +11,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from growthos.adapters import meta, real, simulated
+from growthos.adapters import google_ai, meta, real, simulated, standin
 from growthos.adapters.meta import SCOPES
 from growthos.core.db import org_of
 from growthos.core.errors import IntegrationNotConfigured, ProviderError
@@ -58,6 +58,9 @@ GOOGLE_OAUTH = (Field("refresh_token", "OAuth refresh token", True), Field("clie
                 help="Leave empty to use the platform's client"), Field("client_secret", "OAuth client secret", True, False))
 
 for _p in (
+    Provider("google_ai", "Google AI (Gemini)", "AI", "Makes the pictures and videos for your posts and adverts. Google bills your own account",
+             (Field("api_key", "Gemini API key", secret=True, help="Create one in Google AI Studio"),), ("A Google AI Studio project with billing switched on. These models have no free tier",),
+             "https://aistudio.google.com/docs/omni", google_ai.GoogleMedia, standin.SimMedia, Decimal("4.44"), lambda a: a.test()),
     Provider("google_places", "Google Places", "Discovery", "Find businesses by type and location", (KEY,),
              ("Places API (New) enabled", "Billing enabled on the Google Cloud project"),
              "https://developers.google.com/maps/documentation/places/web-service/text-search", real.GooglePlaces, simulated.SimPlaces,

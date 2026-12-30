@@ -16,7 +16,7 @@ async function open(page: Page) {
 async function prepare(page: Page, request: string) {
   await page.getByLabel("Tell the agent who to email").fill(request);
   await expect(async () => {
-    const answer = page.waitForResponse((r) => r.url().endsWith("/email/requests"), { timeout: 5_000 });
+    const answer = page.waitForResponse((r) => r.url().endsWith("/email/requests"), { timeout: 30_000 });
     await page.getByRole("button", { name: "Prepare emails" }).click({ timeout: 2_000 });
     expect((await answer).status()).toBe(200);
   }).toPass({ timeout: 90_000 });

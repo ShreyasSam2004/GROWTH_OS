@@ -46,12 +46,12 @@ def problems(text: str) -> list[str]:
 
 
 def _words(design: dict[str, Any]) -> list[str]:
-    return [design.get("headline", ""), *design.get("points", []), design.get("footer", "")]
+    return [design.get("headline", ""), *design.get("points", []), design.get("footer", ""), design.get("scene", ""), design.get("sound", "")]
 
 
 def post_problems(caption: str, hashtags: list[str], design: dict[str, Any], *, extra: str = "") -> list[str]:
     scenes = design.get("scenes") or []
-    text = "\n".join([caption, *_words(design.get("image") or {}), *(f"{s['headline']}. {s.get('text', '')}" for s in scenes)])
+    text = "\n".join([caption, *_words(design.get("image") or {}), *_words(design.get("clip") or {}), *(f"{s['headline']}. {s.get('text', '')}" for s in scenes)])
     out = problems(text)
     if len(caption) + len(extra) + sum(len(h) + 2 for h in hashtags) > MAX_CAPTION:
         out.append("The caption is longer than Instagram allows. Shorten it.")

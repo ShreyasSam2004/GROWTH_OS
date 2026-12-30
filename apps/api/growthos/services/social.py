@@ -27,9 +27,9 @@ from growthos.config import get_settings
 from growthos.core.db import now, org_of
 from growthos.core.errors import Conflict, DomainError, IntegrationNotConfigured, Invalid, ProviderError
 from growthos.core.security import content_hash, make_token
-from growthos.models import BusinessProfile, Campaign, LandingPage, MediaAsset, SocialPost
+from growthos.models import BusinessProfile, Campaign, LandingPage, MediaAsset, MediaJob, SocialPost
+from growthos.services import ai_media, creative, knowledge, meta_policy
 from growthos.services import campaigns as camp
-from growthos.services import creative, knowledge, meta_policy
 from growthos.services.common import activity, audit, charge, get_or_404, get_org
 from growthos.services.content import PlannedPost, PostDesign, SocialPlan
 from growthos.services.profile import business_context
@@ -131,8 +131,8 @@ PLAN_RULES = (
     "results, prices, discounts, statistics or awards, and do not promise savings. Give each post one clear idea that is useful to a likely customer: teach something, answer a common "
     "question, explain how you work, or invite an enquiry. Do not repeat the ideas in recent_posts, and learn from what performed best. Captions: open with the point, two to five short sentences, "
     "end with a simple next step, no links. Do not refer to anything personal about the reader, and do not ask for likes, shares or tags. Hashtags: three to eight, specific to the trade and the place. "
-    "Pictures are designed for you from the words in `design.image`: a headline of at most nine words, and for the checklist template three to five short points. Use the photo template only with an id "
-    "from `photos`, and only say what that photo's name supports. A reel is a silent video made from three to five `design.scenes`, each a short headline and at most one sentence. Write alt_text that describes the picture.")
+    "Each picture takes its words from `design.image`: a headline of at most nine words, and for the checklist template three to five short points. Use the photo template only with an id "
+    "from `photos`, and only say what that photo's name supports. Write alt_text that describes the picture. ")
 
 
 def _recent(db: Session) -> list[dict[str, Any]]:
@@ -147,19 +147,21 @@ def write_plan(db: Session, llm: LLM, *, theme: str, count: int, reels: int, pla
 
     ind = get_industry(get_org(db).industry)
     photos = {str(m.id): m.name for m in db.scalars(select(MediaAsset).where(MediaAsset.kind == "photo").order_by(MediaAsset.created_at.desc()).limit(20))}
-    data = {**business_context(db), "theme": theme, "posts_needed": count, "reels_needed": min(reels, count), "platforms": platforms, "photos": [{"id": k, "shows": v} for k, v in photos.items()],
+    ai = ai_media.uses(db)
+    rules = PLAN_RULES + ai_media.picture_rules(ai["ai_pictures"]) + ai_media.video_rules(ai["ai_videos"])
+    data = {**business_context(db), **ai, "theme": theme, "posts_needed": count, "reels_needed": min(reels, count), "platforms": platforms, "photos": [{"id": k, "shows": v} for k, v in photos.items()],
             "facts": [f["content"] for f in knowledge.search(db, theme, limit=8)], "faqs": [list(f) for f in ind.faqs], "customer_questions": [p for s in ind.of_kind("b2c") for p in s.pains],
             "appointment": ind.appointment_label, "recent_posts": _recent(db), "month": f"{now(db):%B}"}
     total, note = Usage(), ""
     kept: list[PlannedPost] = []
     for _ in range(2):
-        plan, usage = llm.structured("social_plan", PLAN_RULES + note, data, SocialPlan)
+        plan, usage = llm.structured("social_plan", rules + note, data, SocialPlan)
         total = Usage(total.tokens_in + usage.tokens_in, total.tokens_out + usage.tokens_out, total.cost + usage.cost)
         kept, broken = [], []
         for p in plan.posts[:count]:
             if p.design.image.template == "photo" and p.design.image.photo_id not in photos:
                 p.design.image.template, p.design.image.photo_id = "statement", ""
-            found = meta_policy.post_problems(p.caption, p.hashtags, p.design.model_dump(), extra=" " * 200)
+            found = meta_policy.post_problems(p.caption, p.hashtags, p.design.model_dump(), extra=" " * 200) + ai_media.misuse(p.format, p.design, **ai)
             p.platforms = [x for x in p.platforms if x in platforms] or platforms  # type: ignore[assignment]
             broken += found
             if not found:
@@ -172,9 +174,25 @@ def write_plan(db: Session, llm: LLM, *, theme: str, count: int, reels: int, pla
     return SocialPlan(theme=plan.theme, posts=kept), total
 
 
-def make_media(db: Session, format_: str, design: dict[str, Any]) -> MediaAsset:
+def make_media(db: Session, format_: str, design: dict[str, Any], *, order: bool = True) -> MediaAsset | MediaJob:
     d = PostDesign.model_validate(design)
-    return creative.reel(db, d.scenes) if format_ == "reel" else creative.picture(db, d.image)
+    if format_ != "reel":
+        return creative.picture(db, d.image, order=order)
+    return creative.clip(db, d.clip, order=order) if d.clip.scene.strip() else creative.reel(db, d.scenes)
+
+
+def _media_ids(got: MediaAsset | MediaJob) -> dict[str, uuid.UUID | None]:
+    return {"media_id": None, "media_job_id": got.id} if isinstance(got, MediaJob) else {"media_id": got.id, "media_job_id": None}
+
+
+def media_ready(db: Session, job: MediaJob) -> None:
+    """An order for a picture or video is finished. Put it on what waited for it, and let the approval go ahead."""
+    waiting = list(db.scalars(select(SocialPost).where(SocialPost.media_job_id == job.id, SocialPost.media_id.is_(None), SocialPost.status == "draft").with_for_update()))
+    for p in waiting:
+        for k, v in _media_ids(make_media(db, p.format, dict(p.design), order=False)).items():
+            setattr(p, k, v)
+    for c in db.scalars(select(Campaign).where(Campaign.id.in_({p.campaign_id for p in waiting}))) if waiting else []:
+        camp.refresh_approval(db, c)
 
 
 def create_plan(db: Session, *, name: str, theme: str, posts: list[PlannedPost], per_week: int = 4, times: list[datetime] | None = None, start: date | None = None,
@@ -194,7 +212,7 @@ def create_plan(db: Session, *, name: str, theme: str, posts: list[PlannedPost],
         media = make_media(db, p.format, p.design.model_dump())
         for platform in dict.fromkeys(p.platforms):
             db.add(SocialPost(org_id=org_of(db), campaign_id=c.id, platform=platform, format=p.format, caption=p.caption, hashtags=list(p.hashtags), design=p.design.model_dump(),
-                              alt_text=p.alt_text or p.design.image.headline, media_id=media.id, scheduled_at=at, simulated=c.simulated, created_at=now(db)))
+                              alt_text=p.alt_text or p.design.image.headline or p.design.clip.headline, **_media_ids(media), scheduled_at=at, simulated=c.simulated, created_at=now(db)))
     db.flush()
     return c
 
@@ -224,7 +242,8 @@ def text_for(db: Session, p: SocialPost) -> str:
 
 
 def payload(db: Session, p: SocialPost) -> dict[str, Any]:
-    return {"id": str(p.id), "platform": p.platform, "format": p.format, "text": text_for(db, p), "media_id": str(p.media_id), "alt_text": p.alt_text, "at": p.scheduled_at.astimezone(ZoneInfo("UTC")).isoformat()}
+    return {"id": str(p.id), "platform": p.platform, "format": p.format, "text": text_for(db, p), "media_id": str(p.media_id) if p.media_id else None, "alt_text": p.alt_text, "at": p.scheduled_at.astimezone(ZoneInfo("UTC")).isoformat(),
+            **({"media_job": str(p.media_job_id)} if p.media_id is None and p.media_job_id else {})}
 
 
 def posts_of(db: Session, campaign_id: uuid.UUID, *statuses: str) -> list[SocialPost]:
@@ -243,7 +262,7 @@ def check_plan(db: Session, c: Campaign) -> None:
     posts = posts_of(db, c.id, "draft")
     for p in posts:
         meta_policy.require(meta_policy.post_problems(p.caption, list(p.hashtags), dict(p.design), extra=" " * 200))
-        if p.media_id is None:
+        if p.media_id is None and p.media_job_id is None:
             raise Invalid("One of these posts has no picture. Edit it to make one.")
     if not posts and not c.content.get("posts"):
         raise Invalid("This plan has no posts left. Add one before asking for approval.")
@@ -253,6 +272,8 @@ def schedule(db: Session, c: Campaign) -> dict[str, Any]:
     """The plan was approved. Times that passed while it waited move to the next free ones, unless the owner chose them."""
     posts = posts_of(db, c.id, "draft")
     require_connection(db, {p.platform for p in posts})
+    if any(p.media_id is None for p in posts):
+        raise Conflict("A picture or video in this plan is not finished")
     t, moved, timing = now(db), 0, c.content.get("timing")
     if timing == "now":
         for p in posts:
@@ -289,7 +310,11 @@ def edit_post(db: Session, p: SocialPost, changes: dict[str, Any], *, may_approv
         c.content = {**dict(c.content), "timing": "fixed"}
     meta_policy.require(meta_policy.post_problems(planned.caption, planned.hashtags, design.model_dump(), extra=" " * 200))
     p.caption, p.hashtags, p.design, p.alt_text, p.scheduled_at = planned.caption, list(planned.hashtags), design.model_dump(), planned.alt_text, at
-    p.media_id = make_media(db, p.format, design.model_dump()).id
+    got = make_media(db, p.format, design.model_dump())
+    if isinstance(got, MediaJob) and p.status != "draft":
+        raise Conflict(f"Make the new {'video' if p.format == 'reel' else 'picture'} first. Saving approves it, so you have to see it before.")
+    for k, v in _media_ids(got).items():
+        setattr(p, k, v)
     if p.status == "draft":
         camp.invalidate_approvals(db, p.campaign_id)
         if c.status == "pending_approval":
@@ -354,6 +379,9 @@ def _done(db: Session, p: SocialPost, got: Published | None) -> None:
     p.provider_ref, p.permalink = (got.ref or None, got.permalink) if got else (None, "")
     p.published_at = p.scheduled_at if p.simulated else now(db)
     activity(db, "campaign", f"Posted on {PLATFORM[p.platform]}" + (" (simulated)" if p.simulated else ""), body=p.caption[:140], campaign_id=p.campaign_id, actor="agent")
+    if got and got.note:
+        p.error = got.note
+        activity(db, "error", f"One thing left to do for a {PLATFORM[p.platform]} post", body=got.note, campaign_id=p.campaign_id)
     _finish_plan(db, p.campaign_id)
 
 
@@ -393,7 +421,7 @@ def publish(db: Session, post_id: uuid.UUID) -> str:
         db.commit()
         return "moved"
     media = get_or_404(db, MediaAsset, p.media_id, "The picture for this post")
-    spec = PostSpec(p.platform, p.format, text_for(db, p), public_media_url(media), p.alt_text)
+    spec = PostSpec(p.platform, p.format, text_for(db, p), public_media_url(media), p.alt_text, media.ai)
     try:
         api = get_adapter(db, "meta_social")
         if p.stage == "":

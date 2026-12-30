@@ -9,7 +9,7 @@ from datetime import timedelta
 from decimal import ROUND_DOWN, Decimal
 from typing import Any
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import Text, cast, delete, func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -18,8 +18,18 @@ from growthos.adapters.registry import credentials, org_mode
 from growthos.agent.llm import LLM, Usage
 from growthos.core.db import now, org_of
 from growthos.core.errors import IntegrationNotConfigured, Invalid
-from growthos.models import Ad, AdMetricDaily, AdSet, BusinessProfile, Campaign, Lead, MarketArea, MediaAsset
-from growthos.services import creative, meta_policy
+from growthos.models import (
+    Ad,
+    AdMetricDaily,
+    AdSet,
+    BusinessProfile,
+    Campaign,
+    Lead,
+    MarketArea,
+    MediaAsset,
+    MediaJob,
+)
+from growthos.services import ai_media, creative, meta_policy
 from growthos.services.analytics import is_qualified
 from growthos.services.content import MetaAdsContent
 
@@ -29,20 +39,24 @@ LEAST_DAILY = Decimal(100)  # below this an audience gathers too few results to 
 ADS_RULES = (
     "Write a Facebook and Instagram lead advert with two further versions in `variants` that each try a clearly different angle, so they can be compared. Describe the service, never the reader: do not imply you know "
     "anything personal about them. No guarantees, no before-and-after claims, no invented prices or numbers. For each version fill in `design`: a headline of at most eight words for the picture, using the "
-    "statement, question or checklist template (a checklist needs three to five short points). Use the photo template only with an id from `photos`. Suggest one to three `audiences` from the areas given, each with a "
-    "plain name, and use ages only where they matter. Leave image_hash and media_id empty. Set special_category if the advert offers loans, jobs or housing.")
+    "statement, question or checklist template unless told otherwise below (a checklist needs three to five short points). Use the photo template only with an id from `photos`. Suggest one to three `audiences` from the areas given, each with a "
+    "plain name, and use ages only where they matter. Leave image_hash and media_id empty. Set special_category if the advert offers loans, jobs or housing. ")
 
 
 def write_ads(db: Session, llm: LLM, facts: dict[str, Any]) -> tuple[dict[str, Any], Usage]:
     """Ask the model for an advert with alternatives, and once more if it breaks one of Meta's rules."""
     photos = {str(m.id): m.name for m in db.scalars(select(MediaAsset).where(MediaAsset.kind == "photo").order_by(MediaAsset.created_at.desc()).limit(20))}
-    data, total, note, found = {**facts, "photos": [{"id": k, "shows": v} for k, v in photos.items()]}, Usage(), "", []
+    ai = ai_media.uses(db)
+    rules = ADS_RULES + ai_media.picture_rules(ai["ai_pictures"])
+    data, total, note, found = {**facts, **ai, "photos": [{"id": k, "shows": v} for k, v in photos.items()]}, Usage(), "", []
     for _ in range(2):
-        got, usage = llm.structured("meta_ads", ADS_RULES + note, data, MetaAdsContent)
+        got, usage = llm.structured("meta_ads", rules + note, data, MetaAdsContent)
         total = Usage(total.tokens_in + usage.tokens_in, total.tokens_out + usage.tokens_out, total.cost + usage.cost)
         body = got.model_dump()
         for v in (body, *body["variants"]):
-            v["media_id"] = ""
+            v["media_id"] = v["media_job"] = ""
+            if v["design"]["template"] == "ai" and not (ai["ai_pictures"] and v["design"]["scene"].strip()):
+                v["design"] |= {"template": "statement", "scene": ""}
             if v["design"]["template"] == "photo" and v["design"]["photo_id"] not in photos:
                 v["design"] |= {"template": "statement", "photo_id": ""}
         body["image_hash"] = ""
@@ -101,6 +115,15 @@ def prepare(db: Session, content: dict[str, Any], audience: dict[str, Any], budg
     return content, {**audience, "audiences": out}
 
 
+def media_ready(db: Session, job: MediaJob) -> None:
+    """A picture is finished. Put it into the campaigns that wait for it."""
+    from growthos.services import campaigns as camp
+
+    for c in db.scalars(select(Campaign).where(Campaign.channel == "meta_ads", Campaign.status.in_(("draft", "pending_approval", "failed")), cast(Campaign.content, Text).contains(str(job.id))).with_for_update()):
+        c.content = MetaAdsContent.model_validate(creative.prepare_ads(db, dict(c.content), order=False)).model_dump()
+        camp.refresh_approval(db, c)
+
+
 def require_ready(db: Session, c: Campaign) -> None:
     audiences = list(c.audience.get("audiences") or [])
     meta_policy.require(meta_policy.ad_problems(dict(c.content), audiences))
@@ -118,6 +141,7 @@ def require_account(db: Session) -> None:
 
 
 def versions(content: dict[str, Any]) -> list[dict[str, Any]]:
+    # media_job is left out: a launch only happens once every picture is finished
     keys = ("primary_text", "headline", "description", "cta", "design", "media_id")
     first = {k: content.get(k) for k in keys} | ({"image_hash": content["image_hash"]} if content.get("image_hash") else {})
     return [first, *({k: v.get(k) for k in keys} for v in content.get("variants") or [])]

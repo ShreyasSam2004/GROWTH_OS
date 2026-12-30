@@ -13,7 +13,7 @@ import type { Audience, PageContent } from "@/lib/types";
 
 type FollowUp = { after_days: number; subject: string; body: string };
 type Google = { keywords: string[]; negative_keywords?: string[]; headlines: string[]; descriptions: string[] };
-type Meta = { primary_text: string; headline: string; description?: string; cta?: string; image_hash?: string; media_id?: string; design?: { headline?: string }; variants?: Meta[] };
+type Meta = { primary_text: string; headline: string; description?: string; cta?: string; image_hash?: string; media_id?: string; media_job?: string; design?: { headline?: string }; variants?: Meta[] };
 type Email = { subject: string; body: string; follow_ups?: FollowUp[] };
 type Social = { theme?: string; posts?: { platform: string; text: string }[] };
 type Referral = { headline: string; message: string; referrer_reward: string; friend_reward?: string; terms: string };
@@ -110,8 +110,8 @@ function MetaAdvert({ c }: { c: Meta }) {
         <p className="text-xs text-muted-foreground">Sponsored</p>
         <p className="mt-2 whitespace-pre-line">{c.primary_text}</p>
       </div>
-      {c.media_id ? (
-        <Media id={c.media_id} alt={c.design?.headline ?? c.headline} className="aspect-square w-full border-y" />
+      {c.media_id || c.media_job ? (
+        <Media id={c.media_id} job={c.media_job} alt={c.design?.headline ?? c.headline} className="aspect-square w-full border-y" />
       ) : (
         <p className="grid aspect-[1.9] place-items-center border-y bg-muted px-6 text-center text-xs text-muted-foreground">{c.image_hash ? "Picture from your Meta library" : "The picture is made when you save"}</p>
       )}

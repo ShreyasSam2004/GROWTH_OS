@@ -25,6 +25,7 @@ Updated 30 December 2026.
 | Repeating emails, with or without asking each time, inside written limits | Works in demo. Built, not tried live |
 | Google search ads | Works in demo. Built, not tried live |
 | Facebook and Instagram adverts: several audiences and versions, pictures made for you | Works in demo. Built, not tried live |
+| Pictures and videos made by AI for posts, reels and adverts, seen before approval and labelled | The demo shows samples that are not AI. Real ones need a Google AI key: built, not tried live |
 | Pausing weak adverts, moving budget, raising successful campaigns inside limits | Works in demo. Built, not tried live |
 | Landing pages, enquiry form, referral links | Works |
 | Facebook and Instagram posts and reels: written, designed, scheduled, published | Works in demo. Built, not tried live |
@@ -43,14 +44,14 @@ Updated 30 December 2026.
 
 ## Simulated in demo businesses
 
-The AI model, business listings, contacts, websites, search volumes, ad accounts and results, publishing to Facebook and Instagram, email and WhatsApp delivery,
+The AI model, AI pictures and videos (drawn samples, marked as such), business listings, contacts, websites, search volumes, ad accounts and results, publishing to Facebook and Instagram, email and WhatsApp delivery,
 replies, the calendar, building outlines and roof data. Companies are fictional and addresses use reserved
 `example.com` names. Scoring, approvals, budget, consent, booking, pages, chat and analytics are the same code that live
 businesses use.
 
 ## Needs something from outside
 
-Claude API key. Google Cloud project with billing. Google Ads developer token approved by Google. Meta app review,
+Claude API key. Google AI key with billing, for pictures and videos. Google Cloud project with billing. Google Ads developer token approved by Google. Meta app review,
 a Facebook page, an Instagram professional account, an ad account, a lead form and a public https address. Approved WhatsApp templates. Apollo and Hunter plans. A mailbox and domain with
 SPF, DKIM and DMARC. A domain name and server.
 
@@ -61,8 +62,12 @@ SPF, DKIM and DMARC. A domain name and server.
   day-to-day overspend Google itself allows. Meta enforces a lifetime maximum.
 - **Google Ads** gets no conversion data back from GrowthOS yet, so Google cannot optimise for qualified customers.
 - **Google Ads** runs one ad group for each campaign, with phrase-match keywords and one location.
-- **Pictures** are designs made from your colours, words and photos. There is no AI photo generation. Reels are short text
-  videos without sound.
+- **AI pictures and videos** show the subject in general, never your real work, team or customers. Models make mistakes, so
+  look closely before approving. Videos are one shot of 4 to 12 seconds, with music and natural sounds but no speech.
+  Without a Google AI key, posts use designs made from your colours and words, and reels are silent videos of those words.
+- **The AI label** is printed on every AI picture and video and cannot be switched off. GrowthOS also sets Meta's own label.
+  Facebook takes it for a photo only after publishing. If it refuses, the post tells you to switch it on by hand.
+- **Your own photos** are used as they are. They are not sent to the picture AI, and cannot go into a reel.
 - **Posts on request** are one at a time, up to 90 days ahead, on Facebook and Instagram only. No stories. A photo is
   cropped to 4:5 with a strip for your name. The demo reads requests by fixed patterns: put the words after a colon or in
   quotation marks.

@@ -95,12 +95,21 @@ class PostSpec:
     text: str
     media_url: str  # public address the provider downloads the picture or video from
     alt_text: str = ""
+    ai: bool = False  # shows something an AI made, which Meta requires us to say
 
 
 @dataclass
 class Published:
     ref: str
     permalink: str = ""
+    note: str = ""  # something the owner still has to do
+
+
+class MediaAdapter(Protocol):
+    """Makes pictures and videos from a description."""
+    simulated: bool
+    def image(self, prompt: str, shape: str) -> bytes: ...
+    def video(self, prompt: str, seconds: int) -> bytes: ...
 
 
 class PlacesAdapter(Protocol):

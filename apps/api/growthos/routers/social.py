@@ -19,19 +19,28 @@ from growthos.core.db import now, tenant_session
 from growthos.core.errors import Conflict, DomainError, Forbidden, Invalid, NotFound
 from growthos.core.ratelimit import hit
 from growthos.core.security import read_token
-from growthos.models import Campaign, MediaAsset, SocialPost
+from growthos.models import Campaign, MediaAsset, MediaJob, SocialPost
 from growthos.routers.deps import Db, Me, Principal, account, client_ip, dump, need, principal
-from growthos.services import autopilot, creative, meta_connect, requested_post, social, social_report
+from growthos.services import (
+    ai_media,
+    autopilot,
+    creative,
+    meta_connect,
+    meta_policy,
+    requested_post,
+    social,
+    social_report,
+)
 from growthos.services import campaigns as camp
 from growthos.services.common import audit, get_or_404, get_org
-from growthos.services.content import PostDesign
+from growthos.services.content import PlannedPost, PostDesign
 
 router = APIRouter(tags=["Facebook and Instagram"])
 Marketer = Annotated[Principal, Depends(need("campaigns"))]
 Approver = Annotated[Principal, Depends(need("approve"))]
 Admin = Annotated[Principal, Depends(need("settings"))]
 NONCE = "gos_meta"
-POST = ("id", "campaign_id", "platform", "format", "status", "caption", "hashtags", "design", "alt_text", "media_id", "scheduled_at", "published_at", "permalink", "error", "metrics", "simulated")
+POST = ("id", "campaign_id", "platform", "format", "status", "caption", "hashtags", "design", "alt_text", "media_id", "media_job_id", "scheduled_at", "published_at", "permalink", "error", "metrics", "simulated")
 
 
 @router.get("/social")
@@ -40,7 +49,7 @@ def overview(db: Db, _: Me) -> dict[str, Any]:
     brand = creative.brand_of(db)
     return {"connection": meta_connect.state(db), "policy": autopilot.terms(p), "policy_text": autopilot.describe(p), "in_force": autopilot.permission(db) is not None, "paused": org.automation_paused,
             "added_this_month": autopilot.scaled_this_month(db), "budget": {"limit": camp.budget_month(db).marketing_limit, "committed": camp.committed(db)},
-            "brand": {**brand.__dict__}, "photos": [dump(m, "id", "name", "width", "height", "created_at") for m in db.scalars(select(MediaAsset).where(MediaAsset.kind == "photo").order_by(MediaAsset.created_at.desc()).limit(60))]}
+            "brand": {**brand.__dict__}, "ai_media": ai_media.state(db), "photos": [dump(m, "id", "name", "width", "height", "created_at") for m in db.scalars(select(MediaAsset).where(MediaAsset.kind == "photo").order_by(MediaAsset.created_at.desc()).limit(60))]}
 
 
 @router.get("/social/results")
@@ -100,6 +109,49 @@ def ask_for_post(body: PostIn, db: Db, p: Marketer) -> dict[str, Any]:
 def design_schema(_: Me) -> dict[str, Any]:
     """The rules for a picture or reel, so the editor can draw its form from them."""
     return PostDesign.model_json_schema()
+
+
+class MakeIn(BaseModel):
+    format: Literal["image", "reel"] = "image"
+    design: PostDesign
+
+
+@router.post("/social/media/make")
+def make_media(body: MakeIn, db: Db, p: Marketer) -> dict[str, Any]:
+    """Make a picture or video to look at before it is used. Returns the finished one, or the order to wait for."""
+    hit(f"make:{p.org_id}", 40, 3600)
+    design = body.design.model_dump()
+    meta_policy.require(meta_policy.post_problems("", [], design))
+    PlannedPost(platforms=["facebook"], format=body.format, caption="..", design=body.design)
+    got = social.make_media(db, body.format, design)
+    return {"media_id": None, "job_id": got.id} if isinstance(got, MediaJob) else {"media_id": got.id, "job_id": None}
+
+
+@router.get("/social/media/jobs/{jid}")
+def media_job(jid: uuid.UUID, db: Db, _: Me) -> dict[str, Any]:
+    j = get_or_404(db, MediaJob, jid, "Order")
+    return dump(j, "id", "kind", "seconds", "status", "error", "ordered_at")
+
+
+@router.post("/social/media/jobs/{jid}/retry")
+def retry_media(jid: uuid.UUID, db: Db, p: Marketer) -> dict[str, bool]:
+    hit(f"make:{p.org_id}", 40, 3600)
+    j = db.scalar(select(MediaJob).where(MediaJob.id == jid).with_for_update())
+    ai_media.restart(db, j or get_or_404(db, MediaJob, jid, "Order"))
+    return {"ok": True}
+
+
+class AiMediaIn(BaseModel):
+    pictures: bool
+    videos: bool
+
+
+@router.put("/social/ai-media")
+def save_ai_media(body: AiMediaIn, db: Db, p: Marketer) -> dict[str, bool]:
+    org = get_org(db)
+    org.settings = {**org.settings, "ai_media": body.model_dump()}
+    audit(db, p.name, "ai_media.updated", None, **body.model_dump())
+    return {"ok": True}
 
 
 class PostEdit(BaseModel):
@@ -205,7 +257,10 @@ def _serve(request: Request, m: MediaAsset, cache: str) -> Response:
 
 @router.get("/social/media/{mid}")
 def media(mid: uuid.UUID, request: Request, db: Db, _: Me) -> Response:
-    return _serve(request, get_or_404(db, MediaAsset, mid, "Picture"), "private, max-age=86400, immutable")
+    m = get_or_404(db, MediaAsset, mid, "Picture")
+    if m.kind == "source":  # straight from the AI, without the label that says so
+        raise NotFound("Not found")
+    return _serve(request, m, "private, max-age=86400, immutable")
 
 
 @router.get("/social/media/{mid}/still")
