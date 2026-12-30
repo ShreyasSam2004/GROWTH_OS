@@ -354,8 +354,9 @@ def test_a_post_delayed_by_a_pause_keeps_the_agreed_pace(org):
         camp.execute_approval(db, a.id)
         first = db.scalar(select(func.min(SocialPost.scheduled_at)))
         pair = list(db.scalars(select(SocialPost).where(SocialPost.scheduled_at == first)))
+        late = social.now(db) - timedelta(hours=9)
         for p in pair:
-            p.scheduled_at, p.simulated = social.now(db) - timedelta(hours=9), False
+            p.scheduled_at, p.simulated = late, False
         db.flush()
         for p in pair:
             p.approved_hash = content_hash(social.payload(db, p))
