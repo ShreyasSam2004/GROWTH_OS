@@ -178,7 +178,9 @@ def make_media(db: Session, format_: str, design: dict[str, Any]) -> MediaAsset:
 
 
 def create_plan(db: Session, *, name: str, theme: str, posts: list[PlannedPost], per_week: int = 4, times: list[datetime] | None = None, start: date | None = None,
-                rationale: str = "", landing_page_id: uuid.UUID | None = None, run_id: uuid.UUID | None = None) -> Campaign:
+                rationale: str = "", landing_page_id: uuid.UUID | None = None, run_id: uuid.UUID | None = None, timing: str = "") -> Campaign:
+    """`timing` is set for a post the owner asked for: "now" goes out on approval, "fixed" keeps its time or is
+    not published at all, and "auto" may move like any planned post. Those posts carry no added link."""
     if not posts:
         raise Invalid("Add at least one post")
     for p in posts:
@@ -186,7 +188,8 @@ def create_plan(db: Session, *, name: str, theme: str, posts: list[PlannedPost],
     times = times or free_slots(db, len(posts), per_week, start)
     c = camp.create_campaign(db, name=name, channel="social", segment="b2c", content={"theme": theme}, days=max(1, (times[-1] - now(db)).days + 1), rationale=rationale, run_id=run_id, landing_page_id=landing_page_id)
     page = db.get(LandingPage, landing_page_id) if landing_page_id else None
-    c.content = {**dict(c.content), "per_week": per_week, "link": camp.page_url(db, page, c) if page else db.scalar(select(BusinessProfile.website)) or ""}
+    link = "" if timing else camp.page_url(db, page, c) if page else db.scalar(select(BusinessProfile.website)) or ""
+    c.content = {**dict(c.content), "per_week": per_week, "link": link, **({"timing": timing} if timing else {})}
     for p, at in zip(posts, times, strict=True):
         media = make_media(db, p.format, p.design.model_dump())
         for platform in dict.fromkeys(p.platforms):
@@ -229,7 +232,14 @@ def posts_of(db: Session, campaign_id: uuid.UUID, *statuses: str) -> list[Social
     return list(db.scalars(q.where(SocialPost.status.in_(statuses)) if statuses else q))
 
 
+def check_time(db: Session, c: Campaign) -> None:
+    """A time the owner chose is never quietly replaced by another one."""
+    if c.content.get("timing") == "fixed" and any(p.scheduled_at <= now(db) for p in posts_of(db, c.id, "draft")):
+        raise Conflict("The time chosen for this post has passed. Edit the post and choose a new time.")
+
+
 def check_plan(db: Session, c: Campaign) -> None:
+    check_time(db, c)
     posts = posts_of(db, c.id, "draft")
     for p in posts:
         meta_policy.require(meta_policy.post_problems(p.caption, list(p.hashtags), dict(p.design), extra=" " * 200))
@@ -240,14 +250,17 @@ def check_plan(db: Session, c: Campaign) -> None:
 
 
 def schedule(db: Session, c: Campaign) -> dict[str, Any]:
-    """The plan was approved. Times that passed while it waited move to the next free ones."""
+    """The plan was approved. Times that passed while it waited move to the next free ones, unless the owner chose them."""
     posts = posts_of(db, c.id, "draft")
     require_connection(db, {p.platform for p in posts})
-    t, moved = now(db), 0
+    t, moved, timing = now(db), 0, c.content.get("timing")
+    if timing == "now":
+        for p in posts:
+            p.scheduled_at = t
     groups: dict[datetime, list[SocialPost]] = defaultdict(list)
     for p in posts:
         groups[p.scheduled_at].append(p)
-    late = [at for at in sorted(groups) if at <= t]
+    late = [at for at in sorted(groups) if at <= t] if timing not in ("now", "fixed") else []
     for at, fresh in zip(late, free_slots(db, len(late), int(c.content.get("per_week", 7)), moving=late), strict=True) if late else []:
         for p in groups[at]:
             p.scheduled_at = fresh
@@ -267,20 +280,22 @@ def edit_post(db: Session, p: SocialPost, changes: dict[str, Any], *, may_approv
     design = PostDesign.model_validate(changes.get("design") or dict(p.design))
     planned = PlannedPost(platforms=[p.platform], format=p.format, caption=changes.get("caption") or p.caption, hashtags=p.hashtags if changes.get("hashtags") is None else changes["hashtags"],  # type: ignore[arg-type,list-item]
                           design=design, alt_text=p.alt_text if changes.get("alt_text") is None else changes["alt_text"])
+    c = db.get_one(Campaign, p.campaign_id)
     at = changes.get("scheduled_at") or p.scheduled_at
-    if at <= now(db):
+    waits = p.status == "draft" and c.content.get("timing") == "now" and at == p.scheduled_at  # goes out on approval, so its time means nothing yet
+    if at <= now(db) and not waits:
         raise Invalid("Choose a time in the future")
+    if c.content.get("timing") and at != p.scheduled_at:
+        c.content = {**dict(c.content), "timing": "fixed"}
     meta_policy.require(meta_policy.post_problems(planned.caption, planned.hashtags, design.model_dump(), extra=" " * 200))
     p.caption, p.hashtags, p.design, p.alt_text, p.scheduled_at = planned.caption, list(planned.hashtags), design.model_dump(), planned.alt_text, at
     p.media_id = make_media(db, p.format, design.model_dump()).id
     if p.status == "draft":
         camp.invalidate_approvals(db, p.campaign_id)
-        c = db.get_one(Campaign, p.campaign_id)
         if c.status == "pending_approval":
             c.status = "draft"
     else:
         p.status, p.error, p.stage, p.container_ref, p.attempts, p.next_check_at = "scheduled", "", "", "", 0, None
-        c = db.get_one(Campaign, p.campaign_id)
         if c.status == "completed":
             c.status, c.ended_at = "active", None
         db.flush()
@@ -359,6 +374,11 @@ def publish(db: Session, post_id: uuid.UUID) -> str:
         return "busy"  # another worker has it
     if content_hash(payload(db, p)) != p.approved_hash:
         _fail(db, p, "The post changed after it was approved, so it was not published. Open it, check it and save it to approve the new version.")
+        db.commit()
+        return p.status
+    timing = db.get_one(Campaign, p.campaign_id).content.get("timing")
+    if p.status == "scheduled" and t - p.scheduled_at > LATE and timing in ("now", "fixed") and not p.simulated:
+        _fail(db, p, "This post could not go out at the time you chose, and the news in it may be old by now, so it was not published. Edit it and choose a new time to publish it.")
         db.commit()
         return p.status
     if p.status == "scheduled" and t - p.scheduled_at > LATE and not p.simulated:

@@ -12,13 +12,13 @@ import { AudienceLine, ContentPreview } from "@/components/content-preview";
 import { Disclosure } from "@/components/disclosure";
 import { CopyButton } from "@/components/copy-button";
 import { SchemaForm, type Schema } from "@/components/schema-form";
-import { AdResults, Changes, grouped, PostState, Thumb } from "@/components/social";
+import { AdResults, Changes, goesOut, grouped, PostState, Thumb } from "@/components/social";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { api, useAction, useApi } from "@/lib/api";
-import { ago, channelName, day, dayTime, inr, num, plural, words } from "@/lib/format";
+import { ago, channelName, day, inr, num, plural, words } from "@/lib/format";
 import type { CampaignDetail, Lead } from "@/lib/types";
 
 const EDITABLE = ["draft", "pending_approval", "failed"];
@@ -179,7 +179,7 @@ function Detail({ c }: { c: CampaignDetail }) {
                   <Thumb id={g.first.media_id} format={g.first.format} alt={g.first.alt_text} className="w-20 shrink-0 rounded-md" />
                   <div className="min-w-0 text-sm">
                     <p className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                      {dayTime(g.first.scheduled_at)}, {g.posts.map((p) => words(p.platform)).join(" and ")}
+                      {goesOut(g.first)}, {g.posts.map((p) => words(p.platform)).join(" and ")}
                       <PostState posts={g.posts} />
                     </p>
                     <p className="mt-1 line-clamp-3 max-w-[70ch]">{g.first.caption}</p>

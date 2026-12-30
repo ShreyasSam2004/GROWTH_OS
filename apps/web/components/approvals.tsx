@@ -114,7 +114,7 @@ export function ApprovalCard({ a, open: initial = false }: { a: Approval; open?:
           <div className="space-y-4 px-5 pt-1 pb-5">
             <AudienceLine channel={channel} audience={a.payload.audience} budget={a.payload.budget_total} daily={a.payload.daily_budget} />
             {a.kind === "autopilot" && <p className="text-sm">{a.summary}</p>}
-            {a.payload.posts?.length ? <PostsPreview posts={a.payload.posts} /> : a.payload.content && <ContentPreview channel={channel} content={a.payload.content} messages={a.payload.messages} />}
+            {a.payload.posts?.length ? <PostsPreview posts={a.payload.posts} now={a.status === "pending" && a.payload.content?.timing === "now"} /> : a.payload.content && <ContentPreview channel={channel} content={a.payload.content} messages={a.payload.messages} />}
           </div>
         )}
       </div>

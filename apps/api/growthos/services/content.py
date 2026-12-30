@@ -68,7 +68,7 @@ class PostDesign(Content):
 class PlannedPost(Content):
     platforms: list[Literal["facebook", "instagram"]] = Field(min_length=1, max_length=2)
     format: Literal["image", "reel"] = "image"
-    caption: str = Field(min_length=10, max_length=1800)
+    caption: str = Field(min_length=2, max_length=1800)
     hashtags: list[Tagword] = Field(default_factory=list, max_length=8)
     design: PostDesign
     alt_text: str = Field(default="", max_length=400)
@@ -82,9 +82,24 @@ class PlannedPost(Content):
     def _complete(self) -> "PlannedPost":
         if self.format == "reel" and len(self.design.scenes) < 2:
             raise ValueError("a reel needs at least two scenes")
-        if self.format == "image" and not self.design.image.headline.strip():
+        if self.format == "image" and self.design.image.template != "photo" and not self.design.image.headline.strip():
             raise ValueError("write a headline for the picture")
         return self
+
+
+class RequestedPost(Content):
+    """One post read from the owner's own words. Dates and times are the business's local ones."""
+    cannot: str = Field(default="", max_length=240)  # why this request cannot be carried out here; empty when it can
+    platforms: list[Literal["facebook", "instagram"]] = Field(default_factory=list, max_length=2)  # only those the owner named
+    right_away: bool = False
+    date: str = Field(default="", pattern=r"^(\d{4}-\d{2}-\d{2})?$")
+    time: str = Field(default="", pattern=r"^(\d{2}:\d{2})?$")
+    own_words: bool = False
+    format: Literal["image", "reel"] = "image"
+    caption: str = Field(default="", max_length=1800)
+    hashtags: list[Tagword] = Field(default_factory=list, max_length=8)
+    design: PostDesign = Field(default_factory=PostDesign)
+    alt_text: str = Field(default="", max_length=400)
 
 
 class SocialPlan(Content):

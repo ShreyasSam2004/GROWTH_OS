@@ -108,7 +108,7 @@ def drawable(text: str) -> str:
     return " ".join("".join(out).split())
 
 
-def _checked(text: str) -> str:
+def check_words(text: str) -> str:
     clean = drawable(text)
     letters = sum(ch.isalpha() for ch in text)
     if letters and sum(ch.isalpha() for ch in clean) < letters * .8:
@@ -216,11 +216,11 @@ def _tick(d: ImageDraw.ImageDraw, x: int, y: int, size: int, fill: str) -> None:
 def draw_picture(design: ImageDesign, brand: Brand, size: tuple[int, int], *, photo: Image.Image | None = None, logo: Image.Image | None = None) -> Image.Image:
     w, h = size
     m = 80
-    head, foot = _checked(design.headline), _checked(design.footer)
-    points = [p for p in map(_checked, design.points) if p]
-    if not head:
-        raise Invalid("Write a headline for the picture")
+    head, foot = check_words(design.headline), check_words(design.footer)
+    points = [p for p in map(check_words, design.points) if p]
     template = design.template
+    if not head and template != "photo":
+        raise Invalid("Write a headline for the picture")
     if template == "photo" and photo is None:
         raise Invalid("Choose one of your photos for this picture")
     if template == "checklist" and not points:
@@ -248,12 +248,12 @@ def draw_picture(design: ImageDesign, brand: Brand, size: tuple[int, int], *, ph
 
     if template == "photo":
         assert photo is not None
-        panel = _fit(head, w - 2 * m, round(h * .22), face="display", most=92, least=48, weight=750, leading=1.06)
+        panel = _fit(head, w - 2 * m, round(h * .22), face="display", most=92, least=48, weight=750, leading=1.06) if head else None
         note = _fit(foot, w - 2 * m, 80, most=36, least=28, weight=500, leading=1.3) if foot else None
-        top = h - 200 - panel.height - (note.height + 20 if note else 0)
+        top = h - 184 - (panel.height + 16 if panel else 0) - (note.height + 20 if note else 0)
         img.paste(ImageOps.fit(photo, (w, top), Image.Resampling.LANCZOS, centering=(.5, .45)), (0, 0))
         d.rectangle((0, top, w, top + 10), fill=brand.accent)
-        y = _draw(d, panel, m, top + 48, ink)
+        y = _draw(d, panel, m, top + 48, ink) if panel else top + 20
         if note:
             _draw(d, note, m, y + 18, ink)
     elif template == "checklist":
@@ -304,8 +304,8 @@ def draw_scene(scene: Scene, brand: Brand, index: int, total: int, *, text: bool
     for i in range(total):  # where we are in the story
         left = m + i * (step + 14)
         d.rounded_rectangle((left, 250, left + step, 260), 5, fill=ink if i <= index else _mix(background, ink, .3))
-    head = _fit(_checked(scene.headline), w - 2 * m, 560, face="display", most=140, least=60, weight=750, leading=1.04)
-    body = _fit(_checked(scene.text), w - 2 * m, 330, most=58, least=38, weight=500, leading=1.32) if scene.text else None
+    head = _fit(check_words(scene.headline), w - 2 * m, 560, face="display", most=140, least=60, weight=750, leading=1.04)
+    body = _fit(check_words(scene.text), w - 2 * m, 330, most=58, least=38, weight=500, leading=1.32) if scene.text else None
     top = (h - head.height - (body.height + 48 if body else 0)) // 2
     y = _draw(d, head, m, top, ink)
     if body and text:

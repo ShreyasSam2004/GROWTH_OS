@@ -51,6 +51,9 @@ A run stops when the owner stops it, automation is paused, or it reaches its ste
 - Autopilot for Facebook and Instagram works under one standing approval with written limits: posts a week, how much may be
   added to successful campaigns in a month, the most a lead may cost. Before each action the code checks that the limits in
   force are the ones that were approved. New paid campaigns are only drafted.
+- A post the owner asked for is one approval too. The model reads the instruction, and code works out the time and checks
+  that wording called the owner's own really is. "Now" means on approval. A time the owner chose is never replaced: if it
+  passes first, the post is not published and the owner is asked for a new time.
 - A campaign is shown as live only after the provider reports it as live.
 - Paid lookups and model calls count against a separate monthly limit and a limit per run.
 

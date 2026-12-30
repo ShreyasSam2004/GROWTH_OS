@@ -7,7 +7,7 @@ import { useState } from "react";
 import { useApp } from "@/components/app-context";
 import { Empty, Field, Load, Loading, Panel, Tag } from "@/components/bits";
 import { SchemaForm, type Schema } from "@/components/schema-form";
-import { grouped, PostState, Thumb, type Group } from "@/components/social";
+import { goesOut, grouped, PostState, Thumb, type Group } from "@/components/social";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -16,6 +16,8 @@ import { api, useAction, useApi } from "@/lib/api";
 import { clock, dateKey, fromField, num, toField, words } from "@/lib/format";
 import type { SocialOverview, SocialPost } from "@/lib/types";
 
+import { AskForPost } from "./ask-for-post";
+
 const OPEN = ["draft", "scheduled", "failed"];
 
 export function Posts({ d }: { d: SocialOverview }) {
@@ -23,6 +25,7 @@ export function Posts({ d }: { d: SocialOverview }) {
   const q = useApi<SocialPost[]>("/social/posts", { refetchInterval: 30_000 });
   return (
     <div className="space-y-5">
+      {can("campaigns") && <AskForPost d={d} />}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="max-w-[65ch] text-sm text-muted-foreground">
           {d.in_force && d.policy.posts_per_week > 0
@@ -93,7 +96,7 @@ function Item({ g }: { g: Group }) {
       <Thumb id={p.media_id} format={p.format} alt={p.alt_text} className="w-24 shrink-0 self-start rounded-lg sm:w-28" />
       <div className="min-w-0 flex-1 text-sm">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-          <span className="font-medium text-foreground">{clock(p.scheduled_at)}</span>
+          <span className="font-medium text-foreground">{goesOut(p, clock)}</span>
           {g.posts.map((x) => words(x.platform)).join(" and ")}
           {p.format === "reel" && <Tag>Reel</Tag>}
           <PostState posts={g.posts} />
@@ -153,7 +156,7 @@ function Item({ g }: { g: Group }) {
   );
 }
 
-function EditPost({ posts, close }: { posts: SocialPost[]; close: () => void }) {
+export function EditPost({ posts, close, saved }: { posts: SocialPost[]; close: () => void; saved?: () => void }) {
   const p = posts[0];
   const schema = useApi<Schema>("/social/design-schema");
   const [caption, setCaption] = useState(p.caption);
@@ -164,7 +167,7 @@ function EditPost({ posts, close }: { posts: SocialPost[]; close: () => void }) 
   const save = useAction(async () => {
     const body = { caption, hashtags: tags.split(/[\s,#]+/).filter(Boolean), design, ...(at !== toField(p.scheduled_at) ? { scheduled_at: fromField(at) } : {}) };
     for (const x of posts) await api(`/social/posts/${x.id}`, { method: "PATCH", body });
-  }, { success: draft ? "Saved. Send the plan for approval when ready." : "Saved and approved", onSuccess: close });
+  }, { success: saved ? undefined : draft ? "Saved. Send the plan for approval when ready." : "Saved and approved", onSuccess: () => (saved?.(), close()) });
   return (
     <Dialog open onOpenChange={(o) => !o && close()}>
       <DialogContent className="sm:max-w-2xl">
@@ -182,13 +185,13 @@ function EditPost({ posts, close }: { posts: SocialPost[]; close: () => void }) 
           }}
         >
           <Field label="Caption" htmlFor="p-caption">
-            <Textarea id="p-caption" rows={6} value={caption} onChange={(e) => setCaption(e.target.value)} required minLength={10} maxLength={1800} />
+            <Textarea id="p-caption" rows={6} value={caption} onChange={(e) => setCaption(e.target.value)} required minLength={2} maxLength={1800} />
           </Field>
           <div className="grid gap-4 sm:grid-cols-2">
             <Field label="Hashtags" htmlFor="p-tags" hint="Up to eight, separated by spaces">
               <Input id="p-tags" value={tags} onChange={(e) => setTags(e.target.value)} />
             </Field>
-            <Field label="Publish at" htmlFor="p-at">
+            <Field label="Publish at" htmlFor="p-at" hint={draft && p.timing === "now" ? "Goes out when approved, unless you change this" : undefined}>
               <Input id="p-at" type="datetime-local" value={at} onChange={(e) => setAt(e.target.value)} required />
             </Field>
           </div>

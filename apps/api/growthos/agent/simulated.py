@@ -12,6 +12,7 @@ from typing import Any, TypeVar
 
 from pydantic import BaseModel
 
+from growthos.agent import owner_post
 from growthos.agent.llm import ToolUse, Turn, Usage
 from growthos.core.money import inr
 
@@ -85,6 +86,14 @@ def _agent(messages: list[dict[str, Any]], names: set[str]) -> tuple[str, Calls]
     done = {n for n, _, _ in hist}
     last = {n: o for n, _, o in hist}
     city = goal["city"]
+
+    if owner_post.is_request(brief["objective"]) and "create_requested_post" in names:
+        if "create_requested_post" not in done:
+            return "I will prepare that post.", [("create_requested_post", {"request": brief["objective"][:2000]})]
+        made = last["create_requested_post"]
+        if "request_approval" not in done and made.get("campaign_id"):
+            return "", [("request_approval", {"kind": "campaign", "id": made["campaign_id"]})]
+        return ("Your post is ready. Check it and approve it, and it is published at the time shown." if made.get("campaign_id") else f"I could not prepare the post: {made['error']['message']}"), []
 
     if goal["review"]:
         if "review_performance" not in done:
@@ -527,4 +536,4 @@ def w_explanations(d: dict[str, Any]) -> dict[str, Any]:
 
 WRITERS: dict[str, Callable[[dict[str, Any]], dict[str, Any]]] = {
     "intelligence": w_intelligence, "strategy": w_strategy, "page": w_page, "google_ads": w_google, "meta_ads": w_meta, "emails": w_emails,
-    "referral": w_referral, "social_plan": w_social_plan, "lead_explanations": w_explanations}
+    "referral": w_referral, "social_plan": w_social_plan, "requested_post": owner_post.write, "lead_explanations": w_explanations}

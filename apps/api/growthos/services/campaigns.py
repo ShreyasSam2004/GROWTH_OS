@@ -6,9 +6,10 @@ the provider has confirmed it.
 import logging
 import secrets
 import uuid
-from datetime import timedelta
+from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import case, func, select, update
 from sqlalchemy.dialects.postgresql import insert
@@ -188,9 +189,11 @@ def request_approval(db: Session, subject: Campaign | LandingPage, *, run_id: uu
         title, summary, amount = f"Publish page: {subject.title}", "Makes this page public on the web.", Decimal(0)
     else:
         amount = subject.budget_total
-        title = f"Launch {CHANNEL_LABEL[subject.channel]}: {subject.name}"
+        asked = subject.channel == "social" and subject.content.get("timing")
+        title = f"Publish post: {subject.name}" if asked else f"Launch {CHANNEL_LABEL[subject.channel]}: {subject.name}"
         summary = (f"Spends up to {inr(amount)} over {subject.audience['days']} days ({inr(subject.daily_budget)} a day)." if subject.channel in ADS
                    else f"Sends {len(payload['messages'])} personalised emails, with up to {len(subject.content.get('follow_ups', []))} follow-ups each." if subject.channel == "email"
+                   else _post_summary(db, payload["posts"], str(asked)) if asked and payload.get("posts")
                    else _plan_summary(payload["posts"]) if payload.get("posts") else "Makes this content available for use.")
         subject.status = "pending_approval"
     a = Approval(org_id=org_of(db), kind=kind, title=title, summary=summary, subject_type="landing_page" if isinstance(subject, LandingPage) else "campaign", subject_id=subject.id,
@@ -208,6 +211,13 @@ def _check_meta(db: Session, c: Campaign) -> None:
         meta_ads.require_ready(db, c)
     else:
         social.check_plan(db, c)
+
+
+def _post_summary(db: Session, posts: list[dict[str, Any]], timing: str) -> str:
+    where = " and ".join(sorted({p["platform"].capitalize() for p in posts}))
+    at = datetime.fromisoformat(posts[0]["at"]).astimezone(ZoneInfo(get_org(db).timezone))
+    when = "as soon as you approve it" if timing == "now" else f"on {at:%A} {at.day} {at:%B} at {at.hour % 12 or 12}:{at:%M} {'am' if at.hour < 12 else 'pm'}"
+    return f"Publishes this post on {where} {when}. Costs nothing."
 
 
 def _plan_summary(posts: list[dict[str, Any]]) -> str:
@@ -250,6 +260,7 @@ def decide(db: Session, approval_id: uuid.UUID, approve: bool, *, user_id: uuid.
     if approve and isinstance(subject, Campaign) and subject.channel == "social" and a.payload.get("posts"):
         from growthos.services import social
 
+        social.check_time(db, subject)
         social.require_connection(db, {p["platform"] for p in a.payload["posts"]})
         page = db.get(LandingPage, subject.landing_page_id) if subject.landing_page_id else None
         if page and page.status != "published":

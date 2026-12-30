@@ -26,6 +26,7 @@ from growthos.services import (
     knowledge,
     meta_ads,
     optimiser,
+    requested_post,
     social,
 )
 from growthos.services import campaigns as camp
@@ -475,6 +476,19 @@ def create_social(ctx: ToolContext, a: CreateSocial) -> dict[str, Any]:
     return {"campaign_id": str(c.id), "status": "draft", "posts": [{"platform": p.platform, "format": p.format, "at": p.scheduled_at, "caption": p.caption[:120]} for p in rows]}
 
 
+class CreateRequestedPost(Args):
+    """Prepare one particular Facebook or Instagram post that the owner asked for, with their words, place and time. Use this instead of create_social_posts whenever the owner says what a post should say or show."""
+    request: str = Field(min_length=3, max_length=2000, description="The owner's instruction for this post, word for word, including where and when to post it")
+
+
+def create_requested(ctx: ToolContext, a: CreateRequestedPost) -> dict[str, Any]:
+    made = requested_post.prepare(ctx.db, ctx.llm, request=a.request, run_id=ctx.run_id, account=ctx.account)
+    rows = social.posts_of(ctx.db, made.campaign.id)
+    ctx.note("Prepared the post you asked for", rows[0].caption[:140], campaign_id=str(made.campaign.id))
+    return {"campaign_id": str(made.campaign.id), "status": "draft", "goes_out": "as soon as it is approved" if made.campaign.content["timing"] == "now" else rows[0].scheduled_at,
+            "posts": [{"platform": p.platform, "format": p.format, "caption": p.caption[:300]} for p in rows]}
+
+
 class ReviewSocial(Args):
     """See how Facebook and Instagram are doing: each post, each paid audience and each advert, with the changes already made automatically."""
 
@@ -635,6 +649,7 @@ CORE_TOOLS: tuple[ToolSpec, ...] = (
     ToolSpec("create_email_campaign", "Writing personal emails", CreateEmailCampaign, create_email_campaign, "write", timeout_s=240),
     ToolSpec("create_referral_campaign", "Drafting a referral programme", CreateReferral, create_referral, "write", timeout_s=180),
     ToolSpec("create_social_posts", "Preparing posts and reels", CreateSocial, create_social, "write", timeout_s=300, attempts=1),
+    ToolSpec("create_requested_post", "Preparing your post", CreateRequestedPost, create_requested, "write", timeout_s=180, attempts=1),
     ToolSpec("propose_experiment", "Setting up a comparison", ProposeExperiment, propose_experiment, "write"),
     ToolSpec("request_approval", "Asking for your approval", RequestApproval, request_approval, "write"),
     ToolSpec("launch_approved_campaign", "Launching an approved campaign", LaunchApproved, launch_approved, "external", attempts=1, timeout_s=120),

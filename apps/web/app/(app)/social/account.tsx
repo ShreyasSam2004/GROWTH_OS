@@ -182,7 +182,7 @@ function Choose({ c, current }: { c: NonNullable<Conn["choosing"]>; current: Con
   );
 }
 
-function useUpload(kind: "photo" | "logo", done?: (id: string) => void) {
+export function useUpload(kind: "photo" | "logo", done?: (id: string) => void) {
   const input = useRef<HTMLInputElement>(null);
   const send = useAction(
     (file: File) => {

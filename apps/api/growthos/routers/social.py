@@ -12,6 +12,8 @@ from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
+from growthos.adapters.registry import org_mode
+from growthos.agent.llm import get_llm
 from growthos.config import get_settings
 from growthos.core.db import now, tenant_session
 from growthos.core.errors import Conflict, DomainError, Forbidden, Invalid, NotFound
@@ -19,7 +21,7 @@ from growthos.core.ratelimit import hit
 from growthos.core.security import read_token
 from growthos.models import Campaign, MediaAsset, SocialPost
 from growthos.routers.deps import Db, Me, Principal, account, client_ip, dump, need, principal
-from growthos.services import autopilot, creative, meta_connect, social, social_report
+from growthos.services import autopilot, creative, meta_connect, requested_post, social, social_report
 from growthos.services import campaigns as camp
 from growthos.services.common import audit, get_or_404, get_org
 from growthos.services.content import PostDesign
@@ -51,11 +53,11 @@ def results(db: Db, _: Me, days: int = 30) -> dict[str, Any]:
 
 def show(db: Session, posts: list[SocialPost]) -> list[dict[str, Any]]:
     names = {c.id: c for c in db.scalars(select(Campaign).where(Campaign.id.in_({p.campaign_id for p in posts})))} if posts else {}
-    return [dump(p, *POST, plan=names[p.campaign_id].name, plan_status=names[p.campaign_id].status) for p in posts]
+    return [dump(p, *POST, plan=names[p.campaign_id].name, plan_status=names[p.campaign_id].status, timing=names[p.campaign_id].content.get("timing", "")) for p in posts]
 
 
 @router.get("/social/posts")
-def posts(db: Db, _: Me, back: int = 14, ahead: int = 45) -> list[dict[str, Any]]:
+def posts(db: Db, _: Me, back: int = 14, ahead: int = 90) -> list[dict[str, Any]]:
     t = now(db)
     return show(db, list(db.scalars(select(SocialPost).where(SocialPost.status != "cancelled", SocialPost.scheduled_at.between(t - timedelta(days=min(back, 90)), t + timedelta(days=min(ahead, 90))))
                                     .order_by(SocialPost.scheduled_at, SocialPost.platform).limit(400))))
@@ -79,6 +81,21 @@ def make_plan(body: PlanIn, db: Db, p: Marketer) -> dict[str, Any]:
     return {"campaign_id": c.id, "approval_id": a.id}
 
 
+class PostIn(BaseModel):
+    request: str = Field(min_length=3, max_length=2500)
+    photo_id: uuid.UUID | None = None
+
+
+@router.post("/social/posts")
+def ask_for_post(body: PostIn, db: Db, p: Marketer) -> dict[str, Any]:
+    """Prepare exactly one post from the owner's own instruction, then ask for approval. Nothing is published yet."""
+    hit(f"plan:{p.org_id}", 30, 3600)
+    made = requested_post.prepare(db, get_llm(org_mode(db)), request=body.request, photo_id=body.photo_id)
+    a = camp.request_approval(db, made.campaign, by=p.name)
+    audit(db, p.name, "campaign.created", made.campaign, channel="social")
+    return {"campaign_id": made.campaign.id, "approval": dump(a, "id", "summary", "payload"), "own_words": made.own_words, "time_from": made.time_from}
+
+
 @router.get("/social/design-schema")
 def design_schema(_: Me) -> dict[str, Any]:
     """The rules for a picture or reel, so the editor can draw its form from them."""
@@ -86,7 +103,7 @@ def design_schema(_: Me) -> dict[str, Any]:
 
 
 class PostEdit(BaseModel):
-    caption: str | None = Field(default=None, min_length=10, max_length=1800)
+    caption: str | None = Field(default=None, min_length=2, max_length=1800)
     hashtags: list[str] | None = Field(default=None, max_length=8)
     alt_text: str | None = Field(default=None, max_length=400)
     design: PostDesign | None = None

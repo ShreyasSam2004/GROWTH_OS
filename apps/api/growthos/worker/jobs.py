@@ -76,6 +76,9 @@ def execute_approval(org_id: uuid.UUID, approval_id: uuid.UUID) -> None:
             c = db.get(Campaign, a.subject_id)
             if c and c.channel == "email":
                 enqueue(db, "send_campaign", c.id)
+            if c and c.channel == "social" and c.content.get("timing") == "now":
+                for p in social.posts_of(db, c.id, "scheduled"):
+                    enqueue(db, "publish_post", p.id)
 
 
 def send_campaign(org_id: uuid.UUID, campaign_id: uuid.UUID) -> None:

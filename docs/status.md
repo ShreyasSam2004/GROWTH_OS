@@ -26,6 +26,7 @@ Updated 30 December 2026.
 | Pausing weak adverts, moving budget, raising successful campaigns inside limits | Works in demo. Built, not tried live |
 | Landing pages, enquiry form, referral links | Works |
 | Facebook and Instagram posts and reels: written, designed, scheduled, published | Works in demo. Built, not tried live |
+| One post on request: the owner's words or photo, place and time, checked and approved | Works in demo. Read by Claude for live businesses: built, not tried live |
 | Connecting Meta accounts by signing in at Facebook | Built, not tried live. Tested against mocked replies |
 | Facebook and Instagram results: reach, engagement, leads, sales, cost, return | Works in demo. Built, not tried live |
 | Website chat in English and Tamil, booking, handover to a person | Works in demo. Claude's answers: built, not tried live |
@@ -60,6 +61,9 @@ SPF, DKIM and DMARC. A domain name and server.
 - **Google Ads** runs one ad group for each campaign, with phrase-match keywords and one location.
 - **Pictures** are designs made from your colours, words and photos. There is no AI photo generation. Reels are short text
   videos without sound.
+- **Posts on request** are one at a time, up to 90 days ahead, on Facebook and Instagram only. No stories. A photo is
+  cropped to 4:5 with a strip for your name. The demo reads requests by fixed patterns: put the words after a colon or in
+  quotation marks.
 - **Facebook reels**: their reach and engagement are not read back yet. Instagram reels are.
 - **Meta lookups**: finding a post again after a lost answer and listing ad accounts could not be confirmed in Meta's public
   documentation. Check them first when you connect a real account.

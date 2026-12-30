@@ -84,7 +84,7 @@ export type EstimateResult = { headline: string; figures: { label: string; value
 export type PlannedPost = { id: string; platform: string; format: string; text: string; media_id: string; alt_text: string; at: string };
 export type PostMetrics = { reach?: number; views?: number; engagements?: number; likes?: number; comments?: number; shares?: number; saves?: number; clicks?: number };
 export type SocialPost = {
-  id: string; campaign_id: string; plan: string; plan_status: string; platform: "facebook" | "instagram"; format: "image" | "reel"; status: string; caption: string; hashtags: string[]; design: Record<string, unknown>; alt_text: string;
+  id: string; campaign_id: string; plan: string; plan_status: string; timing: "" | "now" | "fixed" | "auto"; platform: "facebook" | "instagram"; format: "image" | "reel"; status: string; caption: string; hashtags: string[]; design: Record<string, unknown>; alt_text: string;
   media_id: string | null; scheduled_at: string; published_at: string | null; permalink: string; error: string; metrics: PostMetrics; simulated: boolean;
 };
 type AdNumbers = { impressions: number; clicks: number; engagements: number; reach: number; spend: number; leads: number; qualified: number; won: number; revenue: number; ctr: number | null; cost_per_lead: number | null };

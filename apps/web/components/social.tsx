@@ -55,8 +55,11 @@ export function grouped(posts: SocialPost[]): Group[] {
   return [...map].map(([key, list]) => ({ key, posts: list, first: list[0] }));
 }
 
+/** When a post goes out. One that waits for a yes and was asked for "now" has no time of its own yet. */
+export const goesOut = (p: SocialPost, format = dayTime) => (p.status === "draft" && p.timing === "now" ? "When approved" : format(p.scheduled_at));
+
 /** What an approval would publish: every post with its picture, words and time. */
-export function PostsPreview({ posts }: { posts: PlannedPost[] }) {
+export function PostsPreview({ posts, now }: { posts: PlannedPost[]; now?: boolean }) {
   const [all, setAll] = useState(false);
   const items = [...posts.reduce((m, p) => m.set(`${p.at}|${p.media_id}`, [...(m.get(`${p.at}|${p.media_id}`) ?? []), p]), new Map<string, PlannedPost[]>()).values()];
   const shown = all ? items : items.slice(0, 6);
@@ -70,7 +73,7 @@ export function PostsPreview({ posts }: { posts: PlannedPost[] }) {
               <Media id={text.media_id} format={text.format} alt={text.alt_text} className="aspect-[4/5] w-full" />
               <div className="p-4 text-sm">
                 <p className="text-xs text-muted-foreground">
-                  {dayTime(text.at)}, {g.map((p) => words(p.platform)).join(" and ")}
+                  {now ? "Right away" : dayTime(text.at)}, {g.map((p) => words(p.platform)).join(" and ")}
                 </p>
                 <p className="mt-2 break-words whitespace-pre-line">{text.text}</p>
               </div>
