@@ -12,7 +12,7 @@ from typing import Any, TypeVar
 
 from pydantic import BaseModel
 
-from growthos.agent import owner_post
+from growthos.agent import owner_email, owner_post
 from growthos.agent.llm import ToolUse, Turn, Usage
 from growthos.core.money import inr
 
@@ -451,7 +451,7 @@ def w_meta(d: dict[str, Any]) -> dict[str, Any]:
 
 
 def w_emails(d: dict[str, Any]) -> dict[str, Any]:
-    out = []
+    out, say = [], owner_email.point(d.get("about", ""))
     for x in d["leads"]:
         ev = x["evidence"][0] if x["evidence"] else ""
         first = (x["contact"].get("name") or "").split(" ")[0]
@@ -461,12 +461,12 @@ def w_emails(d: dict[str, Any]) -> dict[str, Any]:
             hook = "From rooftop imagery, your building looks large enough to be worth a proper look."
         hook = hook or f"I am writing to {str(x['segment'] or 'businesses').lower()} around {x['area'] or _place(d)}."
         pain = x["pains"][0].lower() if x["pains"] else "rising running costs"
-        body = (f"Hello{' ' + first if first else ''},\n\n{hook} {d['business']} provides {_product(d, True).lower()} in {_place(d)}, and {pain} is a common reason to look into it.\n\n"
+        body = (f"Hello{' ' + first if first else ''},\n\n{hook} {d['business']} provides {_product(d, True).lower()} in {_place(d)}, and {pain} is a common reason to look into it.{f' {say}' if say else ''}\n\n"
                 f"We could visit {x['company']}, look at the site and tell you plainly whether this makes sense for you. The visit takes under an hour and there is no obligation.\n\nWould a short visit next week be useful?\n\nRegards,\n{d['business']}")
         out.append({"lead_id": x["lead_id"], "subject": _cut(f"{_product(d, True)[:1].upper() + _product(d, True)[1:]} for {x['company']}", 120), "body": body, "evidence_used": ev})
     return {"emails": out, "follow_ups": [
         {"after_days": 3, "subject": "A quick follow-up", "body": f"Hello {{name}},\n\nI wrote earlier in the week about a short visit to {{company}}. If someone else looks after this, could you point me to them?\n\nRegards,\n{d['business']}"},
-        {"after_days": 7, "subject": "Closing the loop", "body": f"Hello {{name}},\n\nI will not keep writing. If this becomes useful for {{company}} later, reply to this email and we will arrange a visit.\n\nRegards,\n{d['business']}"}]}
+        {"after_days": 7, "subject": "Closing the loop", "body": f"Hello {{name}},\n\nI will not keep writing. If this becomes useful for {{company}} later, reply to this email and we will arrange a visit.\n\nRegards,\n{d['business']}"}][:d.get("follow_ups", 2)]}
 
 
 def w_referral(d: dict[str, Any]) -> dict[str, Any]:
@@ -535,5 +535,6 @@ def w_explanations(d: dict[str, Any]) -> dict[str, Any]:
 
 
 WRITERS: dict[str, Callable[[dict[str, Any]], dict[str, Any]]] = {
+    "email_request": owner_email.read, "email_template": owner_email.template,
     "intelligence": w_intelligence, "strategy": w_strategy, "page": w_page, "google_ads": w_google, "meta_ads": w_meta, "emails": w_emails,
     "referral": w_referral, "social_plan": w_social_plan, "requested_post": owner_post.write, "lead_explanations": w_explanations}

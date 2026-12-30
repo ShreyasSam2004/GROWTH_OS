@@ -8,7 +8,7 @@ from typing import Any
 from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
-from growthos.agent import orchestrator, sales
+from growthos.agent import email_agent, orchestrator, sales
 from growthos.config import get_settings
 from growthos.core.db import after_commit, now, org_of, system_session, tenant_session, utcnow
 from growthos.core.errors import DomainError
@@ -30,6 +30,7 @@ from growthos.services import (
     appointments,
     autopilot,
     campaigns,
+    email_marketing,
     followups,
     inbound,
     optimiser,
@@ -61,7 +62,15 @@ def enqueue(db: Session, job: str, *args: Any) -> None:
 
 
 def run_agent(org_id: uuid.UUID, run_id: uuid.UUID) -> None:
-    orchestrator.execute_run(org_id, run_id)
+    with tenant_session(org_id) as db:
+        kind = db.scalar(select(AgentRun.kind).where(AgentRun.id == run_id))
+    (email_agent.execute if kind == "email" else orchestrator.execute_run)(org_id, run_id)
+
+
+def email_repeats(org_id: uuid.UUID) -> None:
+    with tenant_session(org_id) as db:
+        for run_id in email_marketing.start_due(db):
+            enqueue(db, "run_agent", run_id)
 
 
 def execute_approval(org_id: uuid.UUID, approval_id: uuid.UUID) -> None:
@@ -133,8 +142,9 @@ def tick(org_id: uuid.UUID) -> None:
             enqueue(db, "send_campaign", cid)
         for pid in social.due_ids(db):
             enqueue(db, "publish_post", pid)
+        enqueue(db, "email_repeats")
         t = utcnow()
-        for s in db.scalars(select(AgentSchedule).where(AgentSchedule.enabled, AgentSchedule.next_run_at <= t).with_for_update(skip_locked=True)):
+        for s in db.scalars(select(AgentSchedule).where(AgentSchedule.kind == "growth", AgentSchedule.enabled, AgentSchedule.next_run_at <= t).with_for_update(skip_locked=True)):
             s.next_run_at = t + timedelta(days=s.every_days)
             try:
                 run = orchestrator.create_run(db, s.objective, user_id=s.created_by, schedule_id=s.id)
@@ -237,4 +247,4 @@ def for_every_org(job: Callable[[uuid.UUID], Any]) -> None:
             log.exception("%s failed for organisation %s", job.__name__, org_id)
 
 
-JOBS: dict[str, Callable[..., Any]] = {f.__name__: f for f in (run_agent, execute_approval, send_campaign, publish_post, process_webhook, tick, recover, hourly, retention)}
+JOBS: dict[str, Callable[..., Any]] = {f.__name__: f for f in (run_agent, email_repeats, execute_approval, send_campaign, publish_post, process_webhook, tick, recover, hourly, retention)}

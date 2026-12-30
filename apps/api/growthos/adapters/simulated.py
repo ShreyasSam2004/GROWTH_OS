@@ -55,13 +55,15 @@ class SimPlaces(Sim):
         q = query.lower()
         kind = next((k for k in SUFFIX if k in q), "company")
         areas = neighbourhoods(city)
-        r = rng(self.seed, "places", kind, city)
+        one = next((a for a in areas if a[0].lower() in q), None)  # "hotel Guindy" looks in that neighbourhood only
+        areas, tag = ([one], f"-{one[0].lower().replace(' ', '-')}") if one else (areas, "")
+        r = rng(self.seed, "places", kind, city, *([one[0]] if one else []))
         firsts = r.sample(FIRST, len(FIRST))
         out = []
         for i in range(min(limit, 14)):
             area = areas[r.randrange(len(areas))]
             name = f"{firsts[i % len(firsts)]} {r.choice(SUFFIX[kind])}"
-            slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
+            slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-") + tag
             out.append(Place(
                 ref=f"sim:{slug}", name=name, category=query, address=f"{r.randrange(2, 190)}, Sample Street, {area[0]}",
                 locality=area[0], city=city, lat=round(area[1] + r.uniform(-.012, .012), 5), lng=round(area[2] + r.uniform(-.012, .012), 5),

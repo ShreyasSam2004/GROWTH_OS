@@ -57,7 +57,7 @@ def emit(db: Session, run_id: uuid.UUID, type_: str, title: str, detail: str = "
     db.flush()
 
 
-def create_run(db: Session, objective: str, *, user_id: uuid.UUID | None, schedule_id: uuid.UUID | None = None) -> AgentRun:
+def create_run(db: Session, objective: str, *, user_id: uuid.UUID | None, schedule_id: uuid.UUID | None = None, kind: str = "growth") -> AgentRun:
     s = get_settings()
     ensure_not_paused(db)
     if db.scalar(select(AgentRun.id).where(AgentRun.status.in_(("queued", "running"))).limit(1)):
@@ -65,10 +65,10 @@ def create_run(db: Session, objective: str, *, user_id: uuid.UUID | None, schedu
 
         raise Conflict("The agent is already working on something. Wait for it to finish or stop it first.")
     limit = Decimal(str(get_org(db).settings.get("run_cost_limit", 300)))
-    run = AgentRun(org_id=org_of(db), objective=objective.strip(), created_by=user_id, schedule_id=schedule_id, max_iterations=s.agent_max_iterations, cost_limit=limit, created_at=now(db))
+    run = AgentRun(org_id=org_of(db), kind=kind, objective=objective.strip(), created_by=user_id, schedule_id=schedule_id, max_iterations=s.agent_max_iterations, cost_limit=limit, created_at=now(db))
     db.add(run)
     db.flush()
-    emit(db, run.id, "queued", "Objective received", objective)
+    emit(db, run.id, "queued", "Objective received" if kind == "growth" else "Request received", objective)
     return run
 
 

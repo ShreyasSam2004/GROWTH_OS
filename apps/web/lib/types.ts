@@ -26,11 +26,11 @@ export type PageContent = { headline: string; subheadline: string; meta_descript
 export type LandingPage = { id: string; slug: string; title: string; kind: string; language: "en" | "ta"; status: "draft" | "published" | "archived"; views: number; content: PageContent; url: string; enquiries: number; published_at: string | null };
 
 export type Approval = {
-  id: string; kind: string; title: string; summary: string; subject_type: "campaign" | "landing_page" | "organization"; subject_id: string; amount: string; status: string; run_id: string | null; requested_by: string;
+  id: string; kind: string; title: string; summary: string; subject_type: "campaign" | "landing_page" | "organization" | "schedule"; subject_id: string; amount: string; status: string; run_id: string | null; requested_by: string;
   decided_at: string | null; decision_note: string; created_at: string; result: { error?: string; url?: string; note?: string; queued?: number };
   payload: { channel?: string; posts?: PlannedPost[]; content?: Record<string, unknown>; audience?: Audience; daily_budget?: string; budget_total?: string; messages?: { to: string; subject: string; body: string }[]; title?: string; landing_page_id?: string | null };
 };
-export type Audience = { days?: number; areas?: string[]; audiences?: { name: string; areas: string[]; unknown?: string[]; age_min: number; age_max: number }[]; geo?: { points?: unknown[] }; [k: string]: unknown };
+export type Audience = { days?: number; send_at?: string; same_words?: boolean; areas?: string[]; audiences?: { name: string; areas: string[]; unknown?: string[]; age_min: number; age_max: number }[]; geo?: { points?: unknown[] }; [k: string]: unknown };
 
 export type RunEvent = { seq: number; type: string; title: string; detail: string; data: Record<string, unknown>; created_at: string };
 export type Strategy = { summary?: string; focus_segments?: string[]; focus_areas?: string[]; channels?: { channel: string; segment: string; budget: number; why: string }[]; messages?: string[]; success_measures?: string[]; risks?: string[] };
@@ -108,4 +108,21 @@ export type SocialOverview = {
   };
   policy: Policy; policy_text: string; in_force: boolean; paused: boolean; added_this_month: string; budget: { limit: string; committed: string };
   brand: { name: string; primary: string; accent: string; handle: string; logo_id: string }; photos: { id: string; name: string; width: number; height: number; created_at: string }[];
+};
+
+export type EmailDraft = {
+  id: string; name: string; status: "draft" | "pending_approval" | "failed"; content: { subject: string; body: string; follow_ups?: { after_days: number; subject: string; body: string }[] }; last_error: string; simulated: boolean;
+  request: string; who: string; send_at: string | null; same_words: boolean; own_words: boolean; left_out: { reason: string; count: number }[]; every_days: number; repeating: boolean; can_repeat: boolean; note: string;
+  approval: { id: string; summary: string } | null; messages: { id: string; lead_id: string; lead: string; to_address: string; subject: string; body: string; follow_ups: string[] }[];
+};
+export type EmailResult = {
+  id: string; name: string; who: string; status: string; progress: string; send_at: string | null; started_at: string; last_error: string; simulated: boolean; sent: number; queued: number; failed: number; bounced: number; replied: number;
+  follow_ups: number; interested: number; opted_out: number; visits: number;
+};
+export type EmailRepeat = { id: string; every_days: number; enabled: boolean; auto_send: boolean; max_emails: number; next_run_at: string; request: string; last: { status: string; summary: string; error: string; finished_at: string | null } | null };
+export type EmailOverview = {
+  connected: boolean; from_email: string; paused: boolean; daily_cap: number; sent_today: number;
+  run: { id: string; objective: string; status: string; summary: string; error: string; working: boolean; repeated: boolean; steps: { seq: number; type: string; title: string; detail: string }[] } | null;
+  waiting: EmailDraft[]; campaigns: EmailResult[]; ideas: { key: string; title: string; request: string; people: number }[]; repeats: EmailRepeat[]; unread: number;
+  people: { can_email: number; no_address: number; not_agreed: number; opted_out: number };
 };

@@ -15,7 +15,7 @@ from growthos.agent.registry import Args, ToolContext, ToolSpec
 from growthos.core.db import now, org_of
 from growthos.core.errors import DomainError, Invalid
 from growthos.core.money import inr
-from growthos.industries.base import Industry
+from growthos.industries.base import Industry, Segment
 from growthos.models import Approval, Campaign, Contact, Experiment, LandingPage, Lead, MarketArea
 from growthos.services import (
     analytics,
@@ -148,20 +148,25 @@ def analyse_areas(ctx: ToolContext, a: AnalyseAreas) -> dict[str, Any]:
 
 
 class DiscoverBusinesses(Args):
-    """Find businesses of one customer segment in a city. Use a segment key from the industry brief."""
-    segment: str
+    """Find businesses of one customer segment in a city. Use a segment key from the industry brief. Only when no key fits, leave segment empty and name the kind of business in plain words."""
+    segment: str = ""
+    kind: str = Field(default="", max_length=60, description="For example: bakeries. Only when no segment key fits")
+    area: str = Field(default="", max_length=80, description="One neighbourhood, to look there only")
     city: str = Field(max_length=80)
     limit: int = Field(default=12, ge=1, le=40)
 
 
 def discover_businesses(ctx: ToolContext, a: DiscoverBusinesses) -> dict[str, Any]:
     seg = ctx.industry.segment(a.segment)
+    if seg is None and not a.segment and a.kind.strip():
+        words = " ".join(a.kind.lower().split())
+        seg = Segment(words, words[:1].upper() + words[1:], "b2b", words)
     if seg is None or seg.kind != "b2b":
         raise Invalid("Unknown business segment. Options: " + ", ".join(s.key for s in ctx.industry.of_kind("b2b")))
     ctx.pay("google_places", "search", units=-(-a.limit // 20))
     adapter = get_adapter(ctx.db, "google_places")
     found, new = [], 0
-    for p in adapter.search(seg.query, a.city, a.limit):
+    for p in adapter.search(f"{seg.query} {a.area}".strip(), a.city, a.limit):
         ctx.check_time()
         lead, created = upsert_lead(ctx.db, {
             "type": "b2b", "name": p.name, "category": seg.key, "place_ref": p.ref, "phone": p.phone, "website": p.website, "address": p.address, "locality": p.locality,
@@ -233,6 +238,9 @@ def _contact(ctx: ToolContext, lead: Lead, *, name: str, role: str, email: str |
                        confidence=confidence, retrieved_at=now(ctx.db)))
 
 
+CONTACT_CHECKED = "contacts_looked_up"
+
+
 class EnrichContacts(LeadIds):
     """Look up professional contacts and decision-makers at businesses, then verify their work email addresses."""
 
@@ -251,7 +259,8 @@ def enrich_contacts(ctx: ToolContext, a: EnrichContacts) -> dict[str, Any]:
             continue
         seg = ctx.industry.segment(lead.category)
         ctx.pay(provider, "enrich")
-        got = people.find(domain, list(seg.roles) if seg else [], 2)
+        got = people.find(domain, list(seg.roles) if seg and seg.roles else ["Owner", "General Manager"], 2)
+        lead.attributes = {**lead.attributes, CONTACT_CHECKED: {"on": now(ctx.db).date().isoformat()}}  # so that nobody pays for the same search again
         if not got:
             none.append(str(lead.id))
         for p in got:
@@ -407,6 +416,15 @@ class CreateEmailCampaign(Args):
     angle: str = Field(max_length=400)
 
 
+def write_emails(ctx: ToolContext, leads: list[Lead], angle: str, *, follow_ups: int = 2, note: str = "", **more: Any) -> content.EmailBatch:
+    return ctx.write("emails", f"Write one short, personal email per lead: under 110 words, plain text, one clear question at the end. {STYLE} Open with something specific from that lead's evidence and record it in evidence_used. "
+                      f"Do not imply a previous relationship. Also write {'no follow-ups' if not follow_ups else f'up to {follow_ups} brief follow-ups that may use {{name}} and {{company}}'}.{note}", {
+                          **business_context(ctx.db), "angle": angle, **more, "appointment": ctx.industry.appointment_label,
+                          "leads": [{"lead_id": str(x.id), "company": x.name, "segment": (s := ctx.industry.segment(x.category)) and s.label, "pains": s.pains if s else [], "area": x.locality,
+                                     "contact": next(({"name": c.name, "role": c.role} for c in x.contacts if c.email == x.email), {}),
+                                     "evidence": [e.claim for e in x.evidence if e.kind in ("signal", "property")]} for x in leads]}, content.EmailBatch)
+
+
 def create_email_campaign(ctx: ToolContext, a: CreateEmailCampaign) -> dict[str, Any]:
     pool = _leads(ctx, a.lead_ids) if a.lead_ids else list(ctx.db.scalars(select(Lead).where(Lead.run_id == ctx.run_id, Lead.score >= a.min_score).order_by(Lead.score.desc()).limit(25)))
     leads, skipped = [], 0
@@ -422,12 +440,7 @@ def create_email_campaign(ctx: ToolContext, a: CreateEmailCampaign) -> dict[str,
             skipped += 1
     if not leads:
         raise Invalid("None of these leads has a verified work email. Enrich contacts first or choose others.")
-    batch = ctx.write("emails", f"Write one short, personal email per lead: under 110 words, plain text, one clear question at the end. {STYLE} Open with something specific from that lead's evidence and record it in evidence_used. "
-                      "Do not imply a previous relationship. Also write up to two brief follow-ups that may use {name} and {company}.", {
-                          **business_context(ctx.db), "angle": a.angle, "appointment": ctx.industry.appointment_label,
-                          "leads": [{"lead_id": str(x.id), "company": x.name, "segment": (s := ctx.industry.segment(x.category)) and s.label, "pains": s.pains if s else [], "area": x.locality,
-                                     "contact": next(({"name": c.name, "role": c.role} for c in x.contacts if c.email == x.email), {}),
-                                     "evidence": [e.claim for e in x.evidence if e.kind in ("signal", "property")]} for x in leads]}, content.EmailBatch)
+    batch = write_emails(ctx, leads, a.angle)
     drafts = {e.lead_id: e for e in batch.emails}
     chosen = [x for x in leads if str(x.id) in drafts]
     if not chosen:

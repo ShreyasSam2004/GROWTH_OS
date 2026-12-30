@@ -103,10 +103,12 @@ def _form_lead(db: Session, c: Campaign, story: str, ad: Ad | None = None) -> Le
     p = _persona(db, story)
     ind = get_industry(get_org(db).industry)
     attrs = {"monthly_bill": p["bill"], "property_type": "home"} if ind.estimator else {}
+    e = rng("email", story)  # separate, so that adding it did not change the rest of the demo's story
+    email = f"{p['name'].split()[0].lower()}.{e.randrange(1000, 9999)}@example.com" if e.random() < .7 else None
     need = f"{ind.segments[-1].label}: would like to know more" if not ind.estimator else f"Monthly electricity bill about ₹{p['bill']:,}"
-    lead, _ = capture_lead(db, {"type": "b2c", "name": p["name"], "phone": p["phone"], "locality": p["locality"], "city": p["city"], "campaign_id": c.id, "ad_id": ad.id if ad else None,
+    lead, _ = capture_lead(db, {"type": "b2c", "name": p["name"], "phone": p["phone"], "email": email, "locality": p["locality"], "city": p["city"], "campaign_id": c.id, "ad_id": ad.id if ad else None,
                                 "source": "meta_lead_form" if c.channel == "meta_ads" else "landing_page", "attributes": attrs, "timeline": p["timeline"]},
-                           consent={"phone": True, "whatsapp": p["r"].random() < .7}, wording="I agree to be contacted about my enquiry.", requirement=need)
+                           consent={"phone": True, "whatsapp": p["r"].random() < .7, "email": bool(email) and e.random() < .8}, wording="I agree to be contacted about my enquiry.", requirement=need)
     return lead
 
 

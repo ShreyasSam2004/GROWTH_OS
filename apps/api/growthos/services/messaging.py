@@ -13,7 +13,7 @@ from growthos.config import get_settings
 from growthos.core.db import now, org_of
 from growthos.core.errors import ApprovalRequired, DomainError, Invalid, ProviderError, Suppressed
 from growthos.core.security import make_token
-from growthos.models import Conversation, Lead, Message
+from growthos.models import Conversation, Lead, Message, Organization
 from growthos.services.common import activity, charge, ensure_not_paused, get_org, norm_email, norm_phone
 from growthos.services.followups import cancel_followups
 from growthos.services.leads import has_consent, is_suppressed, move_stage, suppress
@@ -155,15 +155,33 @@ def _email(db: Session, msg: Message, lead: Lead) -> OutboundEmail:
     org = get_org(db)
     creds = {} if org.mode == "demo" else (credentials(db, "email") or {})
     unsub = f"{get_settings().public_web_url}/u/{make_token('unsub', msg.id.hex)}"
-    domain = (creds.get("from_email") or f"mail@{org.slug}.example.com").split("@")[-1]
-    footer = ""
-    if msg.campaign_id:
-        postal = creds.get("postal_address") or org.settings.get("postal_address", "")
-        footer = f"\n\n--\n{org.name}{', ' + postal if postal else ''}\nNot relevant? Unsubscribe: {unsub}"
+    domain = _domain(org, creds)
+    footer = _footer(org, creds, unsub) if msg.campaign_id else ""
     last_in = db.scalar(select(Message.provider_message_id).where(Message.conversation_id == msg.conversation_id, Message.direction == "in")
                         .order_by(Message.at.desc()).limit(1))
     return OutboundEmail(to=msg.to_address, subject=msg.subject or f"Message from {org.name}", body=msg.body + footer,
                          message_id=f"<{msg.id.hex}@{domain}>", unsubscribe_url=unsub, in_reply_to=last_in)
+
+
+def _domain(org: Organization, creds: dict[str, Any]) -> str:
+    return str(creds.get("from_email") or f"mail@{org.slug}.example.com").split("@")[-1]
+
+
+def _footer(org: Organization, creds: dict[str, Any], unsub: str) -> str:
+    postal = creds.get("postal_address") or org.settings.get("postal_address", "")
+    return f"\n\n--\n{org.name}{', ' + postal if postal else ''}\nNot relevant? Unsubscribe: {unsub}"
+
+
+def send_test(db: Session, campaign_id: uuid.UUID, to: str) -> bool:
+    """Send the owner one of the emails as its reader will see it. Returns whether anything really left."""
+    msg = db.scalar(select(Message).where(Message.campaign_id == campaign_id, Message.direction == "out", Message.channel == "email").order_by(Message.at, Message.to_address).limit(1))
+    if msg is None:
+        raise Invalid("There is no email to test")
+    org, adapter = get_org(db), get_adapter(db, "email")
+    creds = {} if org.mode == "demo" else (credentials(db, "email") or {})
+    adapter.send(OutboundEmail(to=to, subject=f"[Test] {msg.subject}", body=msg.body + _footer(org, creds, "(each person gets their own link here)"),
+                               message_id=f"<test-{uuid.uuid4().hex}@{_domain(org, creds)}>", unsubscribe_url=get_settings().public_web_url, in_reply_to=None))
+    return not adapter.simulated
 
 
 def _send_whatsapp(db: Session, adapter: Any, msg: Message, lead: Lead) -> str:

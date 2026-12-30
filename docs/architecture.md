@@ -48,6 +48,8 @@ A run stops when the owner stops it, automation is paused, or it reaches its ste
 - Launching reserves the campaign's budget in a ledger under a database lock, so two launches cannot pass the monthly
   limit together. Unspent money returns when a campaign ends.
 - Money a campaign has not spent when a month ends counts against the next month's limit.
+- An email request runs in fixed steps: read it, find and check businesses if new ones are wanted, choose people, write, ask. People
+  without an address or permission, already in a conversation, or written to lately are left out and counted for the owner.
 - Autopilot for Facebook and Instagram works under one standing approval with written limits: posts a week, how much may be
   added to successful campaigns in a month, the most a lead may cost. Before each action the code checks that the limits in
   force are the ones that were approved. New paid campaigns are only drafted.

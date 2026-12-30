@@ -36,6 +36,8 @@ from growthos.services.common import activity, audit, get_or_404, get_org, norm_
 from growthos.services.followups import cancel_followups
 from growthos.services.leads import (
     add_evidence,
+    has_consent,
+    is_suppressed,
     merge_leads,
     move_stage,
     record_consent,
@@ -177,7 +179,7 @@ ALIASES = {"company": "name", "business": "name", "business name": "name", "full
 
 
 @router.post("/leads/import")
-def import_csv(file: UploadFile, db: Db, p: Seller, type: Literal["b2b", "b2c"] = "b2b", existing: bool = False) -> dict[str, Any]:
+def import_csv(file: UploadFile, db: Db, p: Seller, type: Literal["b2b", "b2c"] = "b2b", existing: bool = False, agreed: bool = False) -> dict[str, Any]:
     raw = file.file.read(5_000_001)
     if len(raw) > 5_000_000:
         raise Invalid("The file is larger than 5 MB")
@@ -203,13 +205,15 @@ def import_csv(file: UploadFile, db: Db, p: Seller, type: Literal["b2b", "b2c"] 
             lead, new = upsert_lead(db, {**{k: d.get(k) for k in ("name", "email", "phone", "website", "address", "locality", "city", "category")}, "type": kind, "source": "import"})
             if existing and new:
                 lead.stage, lead.won_at = "won", now(db)
+            if agreed and lead.email and not has_consent(db, lead.id, "email") and not is_suppressed(db, "email", lead.email):
+                record_consent(db, lead, "email", True, f"import (recorded by {p.name})", "Agreed to emails, as stated by the person who imported the file")
             if d.get("note"):
                 activity(db, "note", "Imported note", lead_id=lead.id, body=d["note"][:2000], actor=p.name)
             score_lead(db, lead)
             created, merged = created + new, merged + (not new)
         except DomainError as e:
             errors.append({"row": i, "message": e.message})
-    audit(db, p.name, "leads.imported", None, created=created, merged=merged, errors=len(errors))
+    audit(db, p.name, "leads.imported", None, created=created, merged=merged, errors=len(errors), agreed=agreed)
     return {"created": created, "merged": merged, "errors": errors[:50], "error_count": len(errors)}
 
 

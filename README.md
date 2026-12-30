@@ -7,6 +7,9 @@ Once approved, GrowthOS launches them, answers enquiries, books visits, and repo
 On Facebook and Instagram it also plans, designs and publishes posts and reels, and improves adverts every day, inside limits
 the owner sets once.
 
+For email, the owner says who to write to and what about. The agent finds new businesses or picks people already on file,
+writes to them after one approval, follows up, and stops when someone replies or opts out.
+
 It works for any industry and keeps every business's data separate. The first module is rooftop solar, built around
 Power World Solar in Chennai.
 
@@ -35,7 +38,9 @@ A five-minute tour:
 4. Find the new customer in **CRM**, with the score, its reasons and the timeline. Take over the chat in **Conversations**.
 5. Open **Facebook & Instagram**: results, the post calendar, and **Autopilot**, where the owner sets the limits. Under
    **Posts**, tell the agent what to post: *Post on Instagram tomorrow at 6 pm: We are closed for Pongal*.
-6. Press **Skip to next day** a few times, then read **Analytics** and the recommendations on **Overview**.
+6. Open **Email marketing** and tell the agent who to email: *Find 10 new hotels in Chennai and offer them a site visit*, or
+   pick one of the ideas. Check the emails, approve, and optionally let it repeat every week.
+7. Press **Skip to next day** a few times, then read **Analytics** and the recommendations on **Overview**.
 
 To create a business of your own, sign up and choose demo or live. A live business uses only real services and says so
 when one is not connected. It never falls back to made-up results.

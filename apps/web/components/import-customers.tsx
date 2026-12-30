@@ -17,8 +17,9 @@ export function ImportCustomers({ existing: initial = false, label = "Import" }:
   const [open, setOpen] = useState(false);
   const [type, setType] = useState("b2c");
   const [existing, setExisting] = useState(initial);
+  const [agreed, setAgreed] = useState(false);
   const file = useRef<HTMLInputElement>(null);
-  const run = useAction((form: FormData) => api<Result>(`/leads/import?type=${type}&existing=${existing}`, { form }));
+  const run = useAction((form: FormData) => api<Result>(`/leads/import?type=${type}&existing=${existing}&agreed=${agreed}`, { form }));
   const r = run.data;
   return (
     <Dialog
@@ -83,7 +84,14 @@ export function ImportCustomers({ existing: initial = false, label = "Import" }:
               <Checkbox className="mt-0.5" checked={existing} onCheckedChange={(v) => setExisting(v === true)} />
               <span>
                 These are existing customers
-                <span className="block text-xs text-muted-foreground">They are added as won, so they are not contacted as new prospects. Importing does not record permission to message anyone.</span>
+                <span className="block text-xs text-muted-foreground">They are added as won, so they are not contacted as new prospects.</span>
+              </span>
+            </label>
+            <label className="flex items-start gap-2.5 text-sm">
+              <Checkbox className="mt-0.5" checked={agreed} onCheckedChange={(v) => setAgreed(v === true)} />
+              <span>
+                They agreed to get emails from us
+                <span className="block text-xs text-muted-foreground">Individuals are only emailed if they agreed. Tick this only if everyone in the file did. Anyone who opted out stays opted out.</span>
               </span>
             </label>
             <DialogFooter>

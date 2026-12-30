@@ -21,6 +21,8 @@ Updated 30 December 2026.
 | Solar opportunity map, roof estimates, calculator, manual roof area | Works in demo. Google Solar, OpenStreetMap buildings: built, not tried live |
 | Fit score with reasons, confidence, missing facts, editable weights | Works |
 | Email outreach with previews, approval, follow-ups, opt-out | Works in demo. SMTP and IMAP: built, not tried live |
+| Email marketing on request: finds new businesses or picks people on file, writes, asks once, sends, follows up | Works in demo. With Claude, Google Places and a real mailbox: built, not tried live |
+| Repeating emails, with or without asking each time, inside written limits | Works in demo. Built, not tried live |
 | Google search ads | Works in demo. Built, not tried live |
 | Facebook and Instagram adverts: several audiences and versions, pictures made for you | Works in demo. Built, not tried live |
 | Pausing weak adverts, moving budget, raising successful campaigns inside limits | Works in demo. Built, not tried live |
@@ -64,6 +66,11 @@ SPF, DKIM and DMARC. A domain name and server.
 - **Posts on request** are one at a time, up to 90 days ahead, on Facebook and Instagram only. No stories. A photo is
   cropped to 4:5 with a strip for your name. The demo reads requests by fixed patterns: put the words after a colon or in
   quotation marks.
+- **Email requests**: up to 40 new businesses or 300 people on file at a time, plain text only, no attachments. The agent
+  works on one thing at a time. Emails above the daily limit go out on the following days. Opens are not tracked. The
+  demo reads requests by fixed patterns: put your own words after a colon.
+- **Private people** are never looked up. They are emailed only if they agreed or wrote first. On import you can state that
+  everyone in the file agreed; GrowthOS records who said so and cannot check it.
 - **Facebook reels**: their reach and engagement are not read back yet. Instagram reels are.
 - **Meta lookups**: finding a post again after a lost answer and listing ad accounts could not be confirmed in Meta's public
   documentation. Check them first when you connect a real account.

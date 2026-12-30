@@ -28,6 +28,29 @@ class EmailContent(Content):
     follow_ups: list[FollowUpStep] = Field(default_factory=list, max_length=3)
 
 
+AUDIENCES = Literal["", "new_businesses", "not_contacted", "no_reply", "interested", "quoted", "customers", "lost", "everyone", "named"]
+
+
+class EmailRequest(Content):
+    """Who to email, about what and when, read from the owner's own words. Dates and times are the business's local ones."""
+    cannot: str = Field(default="", max_length=240)  # why this request cannot be carried out here; empty when it can
+    audience: AUDIENCES = ""
+    people: Literal["any", "b2b", "b2c"] = "any"
+    segment: str = Field(default="", max_length=60)  # a segment key, or plain words when no key fits
+    city: str = Field(default="", max_length=80)
+    area: str = Field(default="", max_length=80)
+    names: list[Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=120)]] = Field(default_factory=list, max_length=20)
+    count: int = Field(default=0, ge=0, le=1000)  # 0 when they give no number
+    about: str = Field(default="", max_length=600)
+    own_words: bool = False
+    subject: str = Field(default="", max_length=120)
+    words: str = Field(default="", max_length=2800)  # only the owner's own wording
+    date: str = Field(default="", pattern=r"^(\d{4}-\d{2}-\d{2})?$")
+    time: str = Field(default="", pattern=r"^(\d{2}:\d{2})?$")
+    follow_ups: int = Field(default=-1, ge=-1, le=3)  # -1 when they do not say
+    every_days: int = Field(default=0, ge=0, le=90)  # 0 unless they ask for it to be repeated
+
+
 class GoogleAdsContent(Content):
     keywords: list[KW] = Field(min_length=1, max_length=20)
     negative_keywords: list[KW] = Field(default_factory=list, max_length=20)

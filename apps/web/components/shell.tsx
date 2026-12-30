@@ -1,7 +1,7 @@
 "use client";
 
 import { useQueryClient } from "@tanstack/react-query";
-import { BarChart3, Check, ChevronsUpDown, FastForward, Home, Inbox, KeyRound, LogOut, MapPinned, Megaphone, Menu, Pause, Play, Plug, Plus, Settings2, Share2, Sparkles, Users, type LucideIcon } from "lucide-react";
+import { BarChart3, Check, ChevronsUpDown, FastForward, Home, Inbox, KeyRound, LogOut, Mail, MapPinned, Megaphone, Menu, Pause, Play, Plug, Plus, Settings2, Share2, Sparkles, Users, type LucideIcon } from "lucide-react";
 import { cn } from "cn";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
@@ -28,6 +28,7 @@ const NAV: Item[] = [
   { href: "/crm", label: "CRM", icon: Users },
   { href: "/campaigns", label: "Campaigns", icon: Megaphone },
   { href: "/social", label: "Facebook & Instagram", icon: Share2 },
+  { href: "/email", label: "Email marketing", icon: Mail },
   { href: "/conversations", label: "Conversations", icon: Inbox, badge: "conversations" },
   { href: "/analytics", label: "Analytics", icon: BarChart3 },
 ];

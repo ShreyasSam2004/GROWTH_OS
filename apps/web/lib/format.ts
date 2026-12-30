@@ -30,7 +30,7 @@ export const words = (v: string) => {
 };
 
 export const CHANNEL: Record<string, string> = {
-  email: "Email outreach", google_ads: "Google search ads", meta_ads: "Facebook and Instagram ads", seo: "Search content", social: "Facebook and Instagram posts", autopilot: "Standing permission",
+  email: "Email outreach", google_ads: "Google search ads", meta_ads: "Facebook and Instagram ads", seo: "Search content", social: "Facebook and Instagram posts", autopilot: "Standing permission", email_repeat: "Standing permission for emails",
   referral: "Referral programme", landing_page: "Landing page", direct: "Direct or not recorded", web: "Website chat", whatsapp: "WhatsApp",
 };
 export const channelName = (v: string) => CHANNEL[v] ?? words(v);

@@ -23,6 +23,7 @@ from growthos.services.appointments import DEFAULT_HOURS
 from growthos.services.common import api_spend, audit, budget_month, get_or_404, get_org
 from growthos.services.leads import suppress
 from growthos.services.scoring import DEFAULT_WEIGHTS, LABELS, weights
+from growthos.worker.jobs import enqueue
 
 router = APIRouter(tags=["Business"])
 Admin = Annotated[Principal, Depends(need("settings"))]
@@ -331,4 +332,6 @@ def delete_org(confirm: str, res: Response, p: Annotated[Principal, Depends(need
 @router.post("/demo/advance")
 def advance(db: Db, p: Annotated[Principal, Depends(need("agent"))]) -> dict[str, Any]:
     hit(f"advance:{p.org_id}", 30, 60)
-    return {**simulator.advance_day(db), "now": now(db)}
+    done = {**simulator.advance_day(db), "now": now(db)}
+    enqueue(db, "email_repeats")
+    return done

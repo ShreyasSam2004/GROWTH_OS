@@ -15,7 +15,7 @@ from sqlalchemy import case, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
-from growthos.adapters.registry import get_adapter, org_mode
+from growthos.adapters.registry import get_adapter, is_connected, org_mode
 from growthos.adapters.types import AdSpec
 from growthos.config import get_settings
 from growthos.core.db import now, org_of
@@ -166,6 +166,17 @@ def snapshot(db: Session, subject: Campaign | LandingPage) -> dict[str, Any]:
     return data
 
 
+def send_at(c: Campaign) -> datetime | None:
+    """When an email campaign may start. None means as soon as it is approved."""
+    at = c.audience.get("send_at") if c.channel == "email" else None
+    return datetime.fromisoformat(at) if at else None
+
+
+def require_mailbox(db: Session) -> None:
+    if not is_connected(db, "email"):
+        raise Conflict("Connect your mailbox in Integrations first, so there is an address to send from")
+
+
 def request_approval(db: Session, subject: Campaign | LandingPage, *, run_id: uuid.UUID | None = None, by: str = "agent") -> Approval:
     db.flush()
     kind = "publish_page" if isinstance(subject, LandingPage) else "launch_campaign"
@@ -192,7 +203,7 @@ def request_approval(db: Session, subject: Campaign | LandingPage, *, run_id: uu
         asked = subject.channel == "social" and subject.content.get("timing")
         title = f"Publish post: {subject.name}" if asked else f"Launch {CHANNEL_LABEL[subject.channel]}: {subject.name}"
         summary = (f"Spends up to {inr(amount)} over {subject.audience['days']} days ({inr(subject.daily_budget)} a day)." if subject.channel in ADS
-                   else f"Sends {len(payload['messages'])} personalised emails, with up to {len(subject.content.get('follow_ups', []))} follow-ups each." if subject.channel == "email"
+                   else _email_summary(db, subject, len(payload["messages"])) if subject.channel == "email"
                    else _post_summary(db, payload["posts"], str(asked)) if asked and payload.get("posts")
                    else _plan_summary(payload["posts"]) if payload.get("posts") else "Makes this content available for use.")
         subject.status = "pending_approval"
@@ -213,10 +224,20 @@ def _check_meta(db: Session, c: Campaign) -> None:
         social.check_plan(db, c)
 
 
+def _when(db: Session, moment: datetime) -> str:
+    at = moment.astimezone(ZoneInfo(get_org(db).timezone))
+    return f"on {at:%A} {at.day} {at:%B} at {at.hour % 12 or 12}:{at:%M} {'am' if at.hour < 12 else 'pm'}"
+
+
+def _email_summary(db: Session, c: Campaign, n: int) -> str:
+    follow, at = len(c.content.get("follow_ups", [])), send_at(c)
+    return (f"Sends {n} email{'s' if n != 1 else ''} {_when(db, at) if at else 'as soon as you approve it'}"
+            + (f", with up to {follow} follow-up{'s' if follow != 1 else ''} each." if follow else ". No follow-ups."))
+
+
 def _post_summary(db: Session, posts: list[dict[str, Any]], timing: str) -> str:
     where = " and ".join(sorted({p["platform"].capitalize() for p in posts}))
-    at = datetime.fromisoformat(posts[0]["at"]).astimezone(ZoneInfo(get_org(db).timezone))
-    when = "as soon as you approve it" if timing == "now" else f"on {at:%A} {at.day} {at:%B} at {at.hour % 12 or 12}:{at:%M} {'am' if at.hour < 12 else 'pm'}"
+    when = "as soon as you approve it" if timing == "now" else _when(db, datetime.fromisoformat(posts[0]["at"]))
     return f"Publishes this post on {where} {when}. Costs nothing."
 
 
@@ -253,6 +274,8 @@ def decide(db: Session, approval_id: uuid.UUID, approve: bool, *, user_id: uuid.
         page = db.get(LandingPage, subject.landing_page_id)
         if page and page.status != "published":
             raise Conflict(f"Approve the page \u201c{page.title}\u201d first, so people who click the ad have somewhere to go")
+    if approve and isinstance(subject, Campaign) and subject.channel == "email":
+        require_mailbox(db)
     if approve and isinstance(subject, Campaign) and subject.channel == "meta_ads":
         from growthos.services import meta_ads
 
@@ -394,6 +417,8 @@ def send_campaign_batch(db: Session, campaign_id: uuid.UUID) -> int:
 
     c = get_or_404(db, Campaign, campaign_id, "Campaign")
     sent = 0
+    if (start := send_at(c)) and start > now(db):
+        return 0  # the regular sweep starts it when its time comes
     ids = list(db.scalars(select(Message.id).where(Message.campaign_id == c.id, Message.status == "queued").order_by(Message.at).limit(200)))
     for mid in ids:
         db.refresh(c)
@@ -414,7 +439,8 @@ def send_campaign_batch(db: Session, campaign_id: uuid.UUID) -> int:
 
 def fill(template: str, lead: Lead) -> str:
     contact = next((x.name for x in lead.contacts if x.email == lead.email and x.name), "")
-    first = (contact or ("" if lead.type == "b2b" else lead.name)).split(" ")[0] or "there"
+    own = "" if lead.type == "b2b" or lead.name in ("Unnamed enquiry", "Website visitor") else lead.name
+    first = (contact or own).split(" ")[0] or "there"
     return template.replace("{name}", first).replace("{company}", lead.name)
 
 

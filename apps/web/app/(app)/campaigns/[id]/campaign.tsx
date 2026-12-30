@@ -6,17 +6,16 @@ import { useState } from "react";
 
 import { useApp } from "@/components/app-context";
 import { ApprovalCard } from "@/components/approvals";
-import { Empty, Field, Load, Loading, Panel, Score, Simulated, Status } from "@/components/bits";
+import { Empty, Load, Panel, Score, Simulated, Status } from "@/components/bits";
 import { ChartPanel, DailyBars, SERIES } from "@/components/charts";
+import { CampaignEditor } from "@/components/campaign-editor";
 import { AudienceLine, ContentPreview } from "@/components/content-preview";
 import { Disclosure } from "@/components/disclosure";
 import { CopyButton } from "@/components/copy-button";
-import { SchemaForm, type Schema } from "@/components/schema-form";
 import { AdResults, Changes, goesOut, grouped, PostState, Thumb } from "@/components/social";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
 import { api, useAction, useApi } from "@/lib/api";
 import { ago, channelName, day, inr, num, plural, words } from "@/lib/format";
 import type { CampaignDetail, Lead } from "@/lib/types";
@@ -191,7 +190,7 @@ function Detail({ c }: { c: CampaignDetail }) {
         )}
 
         {editing ? (
-          <Editor c={c} done={() => setEditing(false)} />
+          <CampaignEditor c={c} done={() => setEditing(false)} />
         ) : (
           !current &&
           c.channel !== "social" && (
@@ -257,80 +256,6 @@ function Detail({ c }: { c: CampaignDetail }) {
         )}
       </div>
     </>
-  );
-}
-
-function Editor({ c, done }: { c: CampaignDetail; done: () => void }) {
-  const schema = useApi<Schema>(`/content-schema/${c.channel}`);
-  const [name, setName] = useState(c.name);
-  const [content, setContent] = useState(c.content);
-  const [budget, setBudget] = useState(String(Number(c.budget_total)));
-  const [days, setDays] = useState(String(c.audience.days ?? 30));
-  const [messages, setMessages] = useState<Record<string, { subject: string; body: string }>>({});
-  const ads = Number(c.budget_total) > 0;
-  const email = c.channel === "email" && c.messages.length > 0;
-  const save = useAction(() => api(`/campaigns/${c.id}`, { method: "PATCH", body: { name, content, messages, ...(ads ? { budget_total: budget, days: Number(days) } : {}) } }), { success: "Saved as a draft. Send it for approval when ready.", onSuccess: done });
-  const drop = useAction((mid: string) => api(`/campaigns/${c.id}/messages/${mid}`, { method: "DELETE" }), { success: "Removed from this campaign" });
-  return (
-    <form
-      className="grid gap-6 rounded-xl border bg-card p-5"
-      onSubmit={(e) => {
-        e.preventDefault();
-        save.mutate();
-      }}
-    >
-      <div>
-        <h2 className="text-lg font-semibold">Edit campaign</h2>
-        <p className="text-sm text-muted-foreground">Any approval already requested is withdrawn, so what goes live is always what was approved.</p>
-      </div>
-      <div className="grid gap-4 sm:grid-cols-3">
-        <Field label="Name" htmlFor="ed-name">
-          <Input id="ed-name" value={name} onChange={(e) => setName(e.target.value)} required minLength={3} maxLength={120} />
-        </Field>
-        {ads && (
-          <>
-            <Field label="Total budget (₹)" htmlFor="ed-budget">
-              <Input id="ed-budget" type="number" min={1} value={budget} onChange={(e) => setBudget(e.target.value)} required />
-            </Field>
-            <Field label="Days to run" htmlFor="ed-days">
-              <Input id="ed-days" type="number" min={1} max={90} value={days} onChange={(e) => setDays(e.target.value)} required />
-            </Field>
-          </>
-        )}
-      </div>
-      {schema.data ? <SchemaForm schema={schema.data} value={content} onChange={setContent} only={email ? ["follow_ups"] : undefined} /> : <Loading rows={3} />}
-      {email && (
-        <fieldset>
-          <legend className="mb-2 text-sm font-medium">Each person&apos;s email</legend>
-          <div className="divide-y rounded-lg border">
-            {c.messages.map((m) => {
-              const v = messages[m.id] ?? { subject: m.subject, body: m.body };
-              const set = (x: Partial<typeof v>) => setMessages({ ...messages, [m.id]: { ...v, ...x } });
-              return (
-                <Disclosure key={m.id} summary={m.lead} note={m.to_address}>
-                  <div className="grid gap-2">
-                    <Input aria-label={`Subject for ${m.lead}`} value={v.subject} onChange={(e) => set({ subject: e.target.value })} />
-                    <Textarea aria-label={`Email to ${m.lead}`} rows={8} value={v.body} onChange={(e) => set({ body: e.target.value })} />
-                    <Button type="button" size="sm" variant="ghost" className="w-fit" disabled={drop.isPending} onClick={() => drop.mutate(m.id)}>
-                      <Trash2 aria-hidden />
-                      Do not email them
-                    </Button>
-                  </div>
-                </Disclosure>
-              );
-            })}
-          </div>
-        </fieldset>
-      )}
-      <div className="flex gap-2">
-        <Button type="submit" disabled={save.isPending || !schema.data}>
-          Save draft
-        </Button>
-        <Button type="button" variant="ghost" onClick={done}>
-          Cancel
-        </Button>
-      </div>
-    </form>
   );
 }
 

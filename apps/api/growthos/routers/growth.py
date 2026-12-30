@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import AwareDatetime, BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -43,7 +43,7 @@ from growthos.models import (
 from growthos.routers.deps import Db, Me, Principal, dump, need, principal
 from growthos.routers.social import show
 from growthos.services import campaigns as camp
-from growthos.services import meta_ads, optimiser, social
+from growthos.services import email_marketing, meta_ads, optimiser, social
 from growthos.services.analytics import report
 from growthos.services.common import api_spend, audit, budget_month, get_or_404, get_org
 from growthos.services.content import CONTENT_MODELS, validate_content
@@ -73,7 +73,7 @@ def overview(db: Db, _: Me) -> dict[str, Any]:
     t = now(db)
     r = report(db, 30)
     pending = list(db.scalars(select(Approval).where(Approval.status == "pending").order_by(Approval.created_at)))
-    run = db.scalar(select(AgentRun).order_by(AgentRun.created_at.desc()).limit(1))
+    run = db.scalar(select(AgentRun).where(AgentRun.kind == "growth").order_by(AgentRun.created_at.desc()).limit(1))
     upcoming = db.execute(select(Appointment, Lead.name, Lead.locality).join(Lead, Lead.id == Appointment.lead_id).where(
         Appointment.status == "booked", Appointment.starts_at >= t).order_by(Appointment.starts_at).limit(5)).all()
     recent = db.execute(select(Activity, Lead.name).outerjoin(Lead, Lead.id == Activity.lead_id).where(Activity.type.in_(("enquiry", "reply", "appointment", "stage", "campaign", "opt_out", "error"))).order_by(Activity.at.desc()).limit(8))
@@ -102,7 +102,7 @@ class Objective(BaseModel):
 
 @router.get("/runs")
 def runs(db: Db, _: Me) -> list[dict[str, Any]]:
-    return [dump(r, "id", "objective", "status", "outcome", "cost", "created_at", "finished_at") for r in db.scalars(select(AgentRun).order_by(AgentRun.created_at.desc()).limit(30))]
+    return [dump(r, "id", "objective", "status", "outcome", "cost", "created_at", "finished_at") for r in db.scalars(select(AgentRun).where(AgentRun.kind == "growth").order_by(AgentRun.created_at.desc()).limit(30))]
 
 
 @router.post("/runs")
@@ -184,12 +184,12 @@ class ScheduleIn(Objective):
 
 @router.get("/schedules")
 def schedules(db: Db, _: Me) -> list[dict[str, Any]]:
-    return [dump(s, "id", "objective", "every_days", "enabled", "next_run_at") for s in db.scalars(select(AgentSchedule).order_by(AgentSchedule.created_at))]
+    return [dump(s, "id", "objective", "every_days", "enabled", "next_run_at") for s in db.scalars(select(AgentSchedule).where(AgentSchedule.kind == "growth").order_by(AgentSchedule.created_at))]
 
 
 @router.post("/schedules")
 def add_schedule(body: ScheduleIn, db: Db, p: Operator) -> dict[str, Any]:
-    if (db.scalar(select(func.count()).select_from(AgentSchedule)) or 0) >= 10:
+    if (db.scalar(select(func.count()).select_from(AgentSchedule).where(AgentSchedule.kind == "growth")) or 0) >= 10:
         raise Conflict("You can have up to ten schedules")
     s = AgentSchedule(org_id=org_of(db), **body.model_dump(), next_run_at=utcnow() + timedelta(days=body.every_days), created_by=p.user_id)
     db.add(s)
@@ -293,6 +293,7 @@ def create_campaign(body: CampaignIn, db: Db, p: Marketer) -> dict[str, Any]:
         get_or_404(db, LandingPage, body.landing_page_id, "Page")
     c = camp.create_campaign(db, **body.model_dump(exclude={"lead_ids"}))
     if body.channel == "email":
+        c.audience = {**c.audience, "same_words": True}
         added = 0
         for lid in body.lead_ids:
             lead = get_or_404(db, Lead, lid, "Lead")
@@ -329,6 +330,7 @@ class CampaignEdit(BaseModel):
     budget_total: Decimal | None = Field(default=None, gt=0, le=10**8)
     days: int | None = Field(default=None, ge=1, le=90)
     messages: dict[uuid.UUID, dict[Literal["subject", "body"], str]] | None = None  # per-recipient email drafts
+    send_at: AwareDatetime | Literal[""] | None = None  # emails only; empty means as soon as it is approved
 
 
 @router.patch("/campaigns/{cid}")
@@ -343,7 +345,12 @@ def edit_campaign(cid: uuid.UUID, body: CampaignEdit, db: Db, p: Marketer) -> di
     if body.content is not None:
         if c.channel == "social":
             raise Invalid("Edit the posts themselves")
-        c.content = validate_content(c.channel, body.content)
+        old, c.content = dict(c.content), validate_content(c.channel, body.content)
+        if c.channel == "email" and c.audience.get("same_words") and any(old.get(k) != c.content[k] for k in ("subject", "body")):
+            for draft, lead in db.execute(select(Message, Lead).join(Lead, Lead.id == Message.lead_id).where(Message.campaign_id == cid, Message.status == "draft")).tuples():
+                draft.subject, draft.body = camp.fill(c.content["subject"], lead), camp.fill(c.content["body"], lead)
+    if body.send_at is not None and c.channel == "email":
+        c.audience = {**c.audience, "send_at": email_marketing.check_time(db, body.send_at).isoformat() if body.send_at else ""}
     if c.channel in camp.ADS:
         c.budget_total = body.budget_total or c.budget_total
         days = body.days or int(c.audience["days"])

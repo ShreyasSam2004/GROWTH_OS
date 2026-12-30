@@ -493,7 +493,8 @@ RUN_STATUSES = ("queued", "running", "waiting_approval", "completed", "failed", 
 
 class AgentRun(Tenant, Base):
     __tablename__ = "agent_runs"
-    __table_args__ = (one_of("status", *RUN_STATUSES),)
+    __table_args__ = (one_of("status", *RUN_STATUSES), one_of("kind", "growth", "email"))
+    kind: Mapped[str] = mapped_column(default="growth", server_default="growth")  # email: prepares one email campaign
     objective: Mapped[str]
     status: Mapped[str] = mapped_column(default="queued")
     provider: Mapped[str] = mapped_column(default="")
@@ -545,10 +546,14 @@ class ToolCall(Tenant, Base):
 
 class AgentSchedule(Tenant, Base):
     __tablename__ = "agent_schedules"
+    __table_args__ = (one_of("kind", "growth", "email"),)
+    kind: Mapped[str] = mapped_column(default="growth", server_default="growth")
     objective: Mapped[str]
     every_days: Mapped[int] = mapped_column(default=7)
     enabled: Mapped[bool] = mapped_column(default=True)
     next_run_at: Mapped[datetime]
+    auto_send: Mapped[bool] = mapped_column(default=False, server_default="false")  # email only, and only while an approval matches
+    max_emails: Mapped[int] = mapped_column(default=20, server_default="20")
     created_by: Mapped[uuid.UUID | None] = ref("users.id")
 
 
@@ -557,7 +562,7 @@ class Approval(Tenant, Base):
 
     __tablename__ = "approvals"
     __table_args__ = (one_of("status", "pending", "approved", "executing", "executed", "rejected", "superseded", "failed"),)
-    kind: Mapped[str]  # launch_campaign | publish_page | publish_post | change_budget | autopilot
+    kind: Mapped[str]  # launch_campaign | publish_page | publish_post | change_budget | autopilot | email_repeat
     title: Mapped[str]
     summary: Mapped[str] = mapped_column(default="")
     subject_type: Mapped[str]
