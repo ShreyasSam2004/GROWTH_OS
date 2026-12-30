@@ -7,6 +7,7 @@ import json
 import re
 import uuid
 from collections.abc import Callable
+from itertools import zip_longest
 from typing import Any, TypeVar
 
 from pydantic import BaseModel
@@ -65,9 +66,10 @@ def parse_objective(text: str, brief: dict[str, Any]) -> dict[str, Any]:
     if not b2b and not b2c:
         b2b = b2c = True
     review = any(w in low for w in ("review", "analyse", "analyze", "improve", "how are", "performance")) and not any(w in low for w in ("find", "new customer", "draft", "launch"))
+    posts = any(w in low for w in ("instagram", "facebook", "social", "reel", "posts")) and not any(w in low for w in ("find", "customer", "lead", "campaign", "advert", " ads", "budget"))
     segs = [s for s in brief["segments"] if s["kind"] == "b2b"]
     named = [s for s in segs if s["key"].rstrip("s")[:6] in low]
-    return {"budget": budget, "city": city, "b2b": b2b, "b2c": b2c, "review": review, "segments": (named or segs)[:3]}
+    return {"budget": budget, "city": city, "b2b": b2b, "b2c": b2c, "review": review, "posts": posts, "segments": (named or segs)[:3]}
 
 
 PLAN = (("understand", "Understand your business and budget"), ("market", "Study demand and the best areas"), ("discover", "Find and research businesses"),
@@ -92,6 +94,16 @@ def _agent(messages: list[dict[str, Any]], names: set[str]) -> tuple[str, Calls]
         t, recs = last["review_performance"].get("totals", {}), last["recommend_actions"].get("recommendations", [])
         return (f"In the last 30 days you had {t.get('qualified', 0)} qualified leads and {t.get('won', 0)} sales from {inr(t.get('spend', 0))} of advertising. "
                 f"I have {len(recs)} recommendations for you on the Overview page."), []
+
+    if goal["posts"]:
+        if "search_business_knowledge" not in done:
+            return "I will check what customers ask and what I may say about your business.", [("search_business_knowledge", {"query": brief["objective"][:200]})]
+        if "create_social_posts" not in done:
+            return "Now I will write the posts, draw the pictures and choose the times.", [("create_social_posts", {"name": f"Posts for {_topic(brief)}"[:100], "theme": brief["objective"][:300], "posts": 6, "reels": 1})]
+        made = last["create_social_posts"]
+        if "request_approval" not in done and made.get("campaign_id"):
+            return "", [("request_approval", {"kind": "campaign", "id": made["campaign_id"]})]
+        return ("Your posts are ready to review. Once you approve them, they are published at the times shown." if made.get("campaign_id") else f"I could not prepare the posts: {made['error']['message']}"), []
 
     def plan(current: str) -> tuple[str, dict[str, Any]]:
         keys = [k for k, _ in PLAN if goal["b2b"] or k not in ("discover", "contacts")]
@@ -148,6 +160,9 @@ def _agent(messages: list[dict[str, Any]], names: set[str]) -> tuple[str, Calls]
                                                  "min_score": 55, "angle": "Offer a short site visit, opening with something specific to that business"}))
     if goal["b2c"] and "create_referral_campaign" not in done:
         drafts.append(("create_referral_campaign", {"name": "Customer referrals", "angle": "Invite happy customers to introduce a neighbour"}))
+    if goal["b2c"] and "create_social_posts" not in done and "create_social_posts" in names:
+        drafts.append(("create_social_posts", {"name": "First week on Facebook and Instagram", "theme": f"Help people in {city} understand {_topic(brief).lower()} and feel comfortable asking for a visit", "posts": 4, "reels": 1,
+                                               **({"landing_page_id": page} if page else {})}))
     if drafts:
         return "", drafts
     if "request_approval" not in done:
@@ -408,10 +423,22 @@ def w_google(d: dict[str, Any]) -> dict[str, Any]:
 
 
 def w_meta(d: dict[str, Any]) -> dict[str, Any]:
-    where = ", ".join(d["areas"][:2]) or _place(d)
-    return {"primary_text": f"Thinking about {_product(d).lower()} in {where}? {d['business']} can visit, look at what would suit your place and give you a written quote. Ask us anything first. There is no obligation.",
-            "headline": _cut(f"{_product(d)[:1].upper() + _product(d)[1:]} near you", 40), "description": "Request a visit", "cta": "GET_QUOTE",
-            "image_brief": f"A real photo of the {d['business']} team at a completed job in {_place(d)}, in daylight, with the customer's permission.", "image_hash": ""}
+    where, p, visit = ", ".join(d["areas"][:2]) or _place(d), _product(d), "visit"
+    name, title = str(d["business"]), p[:1].upper() + p[1:]
+    out = {"primary_text": f"Thinking about {p.lower()} in {where}? {name} can {visit}, look at what would suit your place and give you a written quote. Ask us anything first. There is no obligation.",
+           "headline": _cut(f"{title} near you", 40), "description": "Request a visit", "cta": "GET_QUOTE", "image_brief": "", "image_hash": "",
+           "design": {"template": "statement", "headline": _cut(f"{title}, explained at your place", 90), "footer": "A visit, clear answers and a written quote."},
+           "variants": [
+               {"primary_text": f"Comparing providers of {p.lower()}? Ask each of them the same three questions and get the answers in writing. We are happy to answer all three before you decide anything.",
+                "headline": "Three questions to ask first", "description": "Talk to us", "cta": "LEARN_MORE",
+                "design": {"template": "checklist", "headline": "Ask every provider these three things", "points": ["What exactly is included?", "What could change the price?", "Who do I call if something goes wrong?"], "footer": "Get the answers in writing."}},
+               {"primary_text": f"How it works with {name}: you tell us what you need, we visit and look properly, then you get a written quote for {p.lower()}. You decide in your own time.",
+                "headline": "A visit first, then a written quote", "description": "Book a time", "cta": "GET_QUOTE",
+                "design": {"template": "question", "headline": "What happens after you ask for a visit?", "footer": "We look, explain and put the price in writing."}}]}
+    if len(d["areas"]) >= 2:
+        half = max(1, len(d["areas"]) // 2)
+        out["audiences"] = [{"name": _cut(" and ".join(a), 60), "areas": a, "age_min": 28, "age_max": 65} for a in (d["areas"][:half], d["areas"][half:])]
+    return out
 
 
 def w_emails(d: dict[str, Any]) -> dict[str, Any]:
@@ -439,11 +466,59 @@ def w_referral(d: dict[str, Any]) -> dict[str, Any]:
             "terms": "Paid once the referred customer's order is completed and paid in full. One reward per new customer. The business can change or end this programme at any time."}
 
 
-def w_social(d: dict[str, Any]) -> dict[str, Any]:
-    p = _product(d).lower()
-    return {"posts": [{"platform": "google_business", "text": f"Considering {p} in {_place(d)}? We visit, answer your questions and put the quote in writing. Message us to pick a time."},
-                      {"platform": "facebook", "text": f"Three questions to ask any provider of {p}: What is included? What could change the price? Who do I call if something goes wrong? We are happy to answer all three."},
-                      {"platform": "instagram", "text": f"What a visit from {d['business']} looks like: we listen, look, measure and explain. No pressure to decide on the day."}]}
+def w_social_plan(d: dict[str, Any]) -> dict[str, Any]:
+    """Posts from templates and the industry's own questions. Ideas already on the calendar are not repeated."""
+    p, place, name, visit = _product(d), _place(d), str(d["business"]), str(d["appointment"]).lower()
+    low, tags = p.lower(), [re.sub(r"\W", "", x.title()) for x in (p, f"{p} {place}", place, str(d["industry"]))]
+    tags = [t for t in dict.fromkeys(tags) if 2 <= len(t) <= 40][:5]
+
+    def picture(caption: str, template: str, headline: str, points: tuple[str, ...] = (), footer: str = "") -> dict[str, Any]:
+        return {"platforms": d["platforms"], "format": "image", "caption": caption, "hashtags": tags, "alt_text": f"{headline}. {' '.join(points)}"[:400],
+                "design": {"image": {"template": template, "headline": _cut(headline, 90), "points": list(points), "footer": _cut(footer, 60)}, "scenes": []}}
+
+    def video(caption: str, headline: str, scenes: tuple[tuple[str, str], ...]) -> dict[str, Any]:
+        return {"platforms": d["platforms"], "format": "reel", "caption": caption, "hashtags": tags, "alt_text": f"A short text video: {'. '.join(a for a, _ in scenes)}"[:400],
+                "design": {"image": {"template": "statement", "headline": headline, "points": [], "footer": ""}, "scenes": [{"headline": _cut(a, 60), "text": _cut(b, 130)} for a, b in scenes]}}
+
+    reels = [
+        video(f"From first message to written quote, this is how we work. Nothing happens until you say yes. Message us to arrange a {visit} in {place}.", "How we work",
+              (("How does it start?", "You send us a message about what you need."), ("We come and look", f"A {visit} at a time that suits you."), ("You get it in writing", "What is included, what it costs and how long it takes."), ("Then you decide", "Take your time. Ask us anything."))),
+        video(f"Three things to check before you say yes to any quote for {low}. Save this for when you compare.", "Check any quote",
+              (("Got a quote?", "Check these three things before you say yes."), ("What is included?", "Every item should be listed by name."), ("What could change?", "Ask what would make the price go up."), ("Who looks after it?", "Get one name and one number for later."))),
+        video(f"What a {visit} with {name} looks like. We listen, look, measure and explain. You can ask as many questions as you like.", "A visit with us",
+              ((f"A {visit}, step by step", "Here is what to expect."), ("First we listen", "What do you need, and what worries you?"), ("Then we look", "We measure and check what is possible."), ("Last, we explain", "In plain words, with no pressure."))),
+    ]
+    pictures = [
+        picture(f"Before you choose anyone for {low}, ask these four questions. A good provider answers all of them without hesitation, in writing. Ask us too.", "checklist", "Four questions to ask any provider",
+                ("What exactly is included?", "What could change the price?", "Who does the work?", "What happens if something fails?"), "Save this for later"),
+        picture(f"We do not quote {low} over the phone. Every place is different, and a guess helps nobody. We visit first, then you get a price in writing.", "statement", "We visit first. Then we talk about price.", (), f"{name}, {place}"),
+        picture("Two quotes, two prices. Which one is better? Put them side by side and compare the same lines in each. If a line is missing, ask why.", "checklist", "How to compare two quotes fairly",
+                ("The same items in both", "The same quality, by name", "Warranty in writing", "A date to start and finish"), "Ask us if a line is unclear"),
+        picture(f"Getting ready for a {visit}? Ten minutes of preparation makes it far more useful. Send us a message if you are not sure about any of these.", "checklist", f"Get ready for your {visit}",
+                ("Note what you need most", "Keep recent bills at hand", "List your questions", "Choose who should be there"), "It takes ten minutes"),
+        picture(f"We work in {place}, so when you call, someone nearby answers. Tell us where you are and what you are planning.", "statement", f"Your neighbours for {low} in {place}", (), "Send us a message"),
+        picture("You do not have to decide on the day. We leave you a written quote, and you call us when you are ready. That is how we would want to be treated.", "statement", "Take the quote. Take your time.", (), "No pressure to decide on the day"),
+        *(picture(f"{a} Ask us about your own situation, and we will give you a straight answer.", "question", q, (), "The answer is in the caption") for q, a in d["faqs"]),
+    ]
+    used = [str(x["caption"])[:60] for x in d["recent_posts"]]  # newest first
+
+    def rested(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """New ideas first, then those that were shown longest ago."""
+        return sorted(items, key=lambda x: -(used.index(x["caption"][:60]) if x["caption"][:60] in used else len(used)))
+
+    want = min(d["reels_needed"], d["posts_needed"], len(reels))
+
+    def mixed(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Alternate the looks, so the page does not show the same layout three times in a row."""
+        looks: dict[str, list[dict[str, Any]]] = {}
+        for x in items:
+            looks.setdefault(x["design"]["image"]["template"], []).append(x)
+        return [x for row in zip_longest(*looks.values()) for x in row if x]
+
+    chosen = mixed(rested(mixed(pictures))[:d["posts_needed"] - want])
+    for i, x in enumerate(rested(reels)[:want]):
+        chosen.insert(min(len(chosen), 1 + 3 * i), x)
+    return {"theme": _cut(d["theme"], 120), "posts": chosen}
 
 
 def w_explanations(d: dict[str, Any]) -> dict[str, Any]:
@@ -452,4 +527,4 @@ def w_explanations(d: dict[str, Any]) -> dict[str, Any]:
 
 WRITERS: dict[str, Callable[[dict[str, Any]], dict[str, Any]]] = {
     "intelligence": w_intelligence, "strategy": w_strategy, "page": w_page, "google_ads": w_google, "meta_ads": w_meta, "emails": w_emails,
-    "referral": w_referral, "social": w_social, "lead_explanations": w_explanations}
+    "referral": w_referral, "social_plan": w_social_plan, "lead_explanations": w_explanations}

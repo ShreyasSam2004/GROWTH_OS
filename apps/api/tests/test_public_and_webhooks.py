@@ -111,7 +111,7 @@ def test_whatsapp_webhook_is_verified_routed_and_deduplicated(make_org, anon):
 def test_failed_webhook_is_kept_and_recovered(make_org, anon, monkeypatch):
     from datetime import timedelta
 
-    from growthos.adapters import real
+    from growthos.adapters import meta
     from growthos.core.db import utcnow
     from growthos.core.errors import ProviderError
     from growthos.worker import jobs
@@ -123,13 +123,13 @@ def test_failed_webhook_is_kept_and_recovered(make_org, anon, monkeypatch):
     def down(self, _):
         raise ProviderError("Meta is down", retryable=True)
 
-    monkeypatch.setattr(real.MetaAds, "lead", down)
+    monkeypatch.setattr(meta.MetaAds, "lead", down)
     assert anon.post("/api/webhooks/meta", content=raw, headers=signed(raw)).json() == {"accepted": 1}
     with t.session() as db:
         e = db.scalar(select(WebhookEvent))
         assert e.status == "failed" and e.attempts == 1 and "Meta is down" in e.error
         e.created_at = utcnow() - timedelta(minutes=5)
-    monkeypatch.setattr(real.MetaAds, "lead", lambda self, i: {"fields": {"full_name": "Asha", "phone_number": "+919840012345"}, "campaign_id": None, "id": i})
+    monkeypatch.setattr(meta.MetaAds, "lead", lambda self, i: {"fields": {"full_name": "Asha", "phone_number": "+919840012345"}, "campaign_id": None, "id": i})
     jobs.recover(t.id)
     with t.session() as db:
         assert db.scalar(select(WebhookEvent)).status == "processed" and db.scalar(select(Lead)).name == "Asha"

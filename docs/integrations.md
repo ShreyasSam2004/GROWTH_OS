@@ -12,7 +12,7 @@ not been run against real accounts yet. Test each one with a small budget first.
 | --- | --- | --- |
 | Claude | `ANTHROPIC_API_KEY` | Required for live businesses. The default model `claude-opus-5-6` needs 30-day data retention at Anthropic. Under zero data retention set `ANTHROPIC_MODEL=claude-opus-5-5` |
 | Voyage | `VOYAGE_API_KEY` | Optional. Better knowledge search |
-| Meta app | `META_APP_SECRET`, `META_VERIFY_TOKEN` | For WhatsApp messages and lead forms. One app serves all businesses |
+| Meta app | `META_APP_ID`, `META_APP_SECRET`, `META_VERIFY_TOKEN` | For Facebook and Instagram sign-in, WhatsApp messages and lead forms. One app serves all businesses |
 | Google OAuth client | `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET` | Optional. A business can use its own client |
 | Email relay | `EMAIL_WEBHOOK_SECRET` | Only if replies arrive by webhook and not IMAP |
 
@@ -41,9 +41,11 @@ appears under every outreach email with an unsubscribe link.
 **Google Ads**: keyword research and search campaigns. Needs a developer token with approved access, the customer ID, a
 refresh token with the `adwords` scope, and Google's location ID for your city, from Google's geo targets list. Add the manager account ID if you use one. Campaigns are created paused, switched on, then read back.
 
-**Meta Ads**: Facebook and Instagram lead campaigns. Needs a system user token with `ads_management`, `leads_retrieval`,
-`pages_show_list`, `pages_read_engagement` and `pages_manage_ads`, the ad account ID, the page ID and a lead form ID.
-Upload the picture in Ads Manager and paste its image hash into the campaign.
+**Facebook and Instagram**: posts, reels, lead adverts and their results. The owner opens **Facebook & Instagram → Brand and
+account**, signs in at Facebook, and chooses a page, its Instagram professional account and an ad account. GrowthOS never
+sees the password. The lead form ID is typed by hand, from the form's page in Meta. The sign-in lasts about 60 days for
+adverts, and GrowthOS shows when it ends. See [setting up the Meta app](#setting-up-the-meta-app). Without an app, paste a
+system user token under **Integrations → Use a token**.
 
 **WhatsApp Cloud API**: needs a system user token with `whatsapp_business_messaging` and the phone number ID. Free text is
 allowed for 24 hours after the customer's last message. For later follow-ups, add an approved template that takes one
@@ -52,10 +54,24 @@ value, the customer's name.
 **Google Calendar**: needs a refresh token with the `calendar.events` and `calendar.freebusy` scopes. If the calendar is
 unreachable, the visit is still booked in GrowthOS and copied to the calendar later.
 
+## Setting up the Meta app
+
+1. Create a business app at developers.facebook.com and put its ID and secret in `META_APP_ID` and `META_APP_SECRET`.
+2. Add Facebook Login with the redirect address `https://YOUR-ADDRESS/api/social/connect/callback`.
+3. Set the deauthorise address to `https://YOUR-ADDRESS/api/webhooks/meta/deauthorize` and the data deletion address to
+   `https://YOUR-ADDRESS/api/webhooks/meta/delete-data`.
+4. Ask Meta to review the permissions listed under **Integrations → Facebook and Instagram**. Until they are approved, only
+   people with a role in the app can connect.
+
+Meta downloads each picture and reel from `https://YOUR-ADDRESS/api/public/media/…`, through a signed link. Publishing
+therefore needs a public https address, and any firewall must let Meta's `facebookexternalhit` through.
+
+Before the first campaign, set spending limits at Meta as well: an account spending limit in Ads Manager is a second lock.
+
 ## Webhooks
 
 **Meta (WhatsApp and lead forms).** In the Meta app set the callback to `https://YOUR-ADDRESS/api/webhooks/meta` with your
-`META_VERIFY_TOKEN`. Subscribe to `messages` on WhatsApp and `leadgen` on the page. Every request must carry Meta's
+`META_VERIFY_TOKEN`. Subscribe to `messages` on WhatsApp and `leadgen` on Page. Connecting by sign-in subscribes the chosen page. Every request must carry Meta's
 signature. Repeats are ignored.
 
 **Email relay.** Send `POST /api/webhooks/email/{business-slug}` with JSON

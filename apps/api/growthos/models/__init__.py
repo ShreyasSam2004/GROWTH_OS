@@ -187,6 +187,7 @@ class Lead(Tenant, Base):
     lng: Mapped[float | None]
     source: Mapped[str] = mapped_column(default="manual")
     campaign_id: Mapped[uuid.UUID | None] = ref("campaigns.id")
+    ad_id: Mapped[uuid.UUID | None] = ref("ads.id")
     run_id: Mapped[uuid.UUID | None] = ref("agent_runs.id")
     owner_id: Mapped[uuid.UUID | None] = ref("users.id")
     deal_value: Mapped[Decimal] = mapped_column(default=0)
@@ -339,6 +340,7 @@ class Campaign(Tenant, Base):
     run_id: Mapped[uuid.UUID | None] = ref("agent_runs.id")
     started_at: Mapped[datetime | None]
     ended_at: Mapped[datetime | None]
+    optimised_at: Mapped[datetime | None]
 
 
 class MetricDaily(Tenant, Base):
@@ -349,6 +351,8 @@ class MetricDaily(Tenant, Base):
     impressions: Mapped[int] = mapped_column(default=0)
     clicks: Mapped[int] = mapped_column(default=0)
     spend: Mapped[Decimal] = mapped_column(default=0)
+    reach: Mapped[int] = mapped_column(default=0, server_default="0")  # people reached that day. Days overlap, so sums count some people twice
+    engagements: Mapped[int] = mapped_column(default=0, server_default="0")
     source: Mapped[str] = mapped_column(default="provider")
 
 
@@ -553,7 +557,7 @@ class Approval(Tenant, Base):
 
     __tablename__ = "approvals"
     __table_args__ = (one_of("status", "pending", "approved", "executing", "executed", "rejected", "superseded", "failed"),)
-    kind: Mapped[str]  # launch_campaign | publish_page | change_budget
+    kind: Mapped[str]  # launch_campaign | publish_page | publish_post | change_budget | autopilot
     title: Mapped[str]
     summary: Mapped[str] = mapped_column(default="")
     subject_type: Mapped[str]
@@ -646,6 +650,108 @@ class AuditLog(Tenant, Base):
     subject_type: Mapped[str] = mapped_column(default="")
     subject_id: Mapped[str] = mapped_column(default="")
     detail: Mapped[dict[str, Any]] = jdict()
+
+
+# ---------------------------------------------------------------- Facebook and Instagram
+
+
+class MediaAsset(Tenant, Base):
+    """A picture or video. Rows never change once written, so an approval that names one covers exact pixels."""
+
+    __tablename__ = "media_assets"
+    __table_args__ = (one_of("kind", "image", "reel", "photo", "logo"), UniqueConstraint("org_id", "kind", "spec_hash"))
+    kind: Mapped[str]  # image and reel are made here; photo and logo are uploaded by the owner
+    name: Mapped[str] = mapped_column(default="")
+    mime: Mapped[str]
+    width: Mapped[int]
+    height: Mapped[int]
+    seconds: Mapped[float] = mapped_column(default=0)
+    data: Mapped[bytes] = mapped_column(LargeBinary, deferred=True)
+    poster: Mapped[bytes | None] = mapped_column(LargeBinary, deferred=True)  # a still from a reel
+    spec_hash: Mapped[str]
+
+
+class SocialPost(Tenant, Base):
+    """One organic post on one platform. It belongs to a content plan, which is a campaign on the social channel."""
+
+    __tablename__ = "social_posts"
+    __table_args__ = (one_of("platform", "facebook", "instagram"), one_of("format", "image", "reel"),
+                      one_of("status", "draft", "scheduled", "publishing", "published", "failed", "cancelled"),
+                      Index("ix_social_posts_due", "org_id", "status", "scheduled_at"))
+    campaign_id: Mapped[uuid.UUID] = ref("campaigns.id", null=False, cascade=True)
+    platform: Mapped[str]
+    format: Mapped[str] = mapped_column(default="image")
+    status: Mapped[str] = mapped_column(default="draft")
+    caption: Mapped[str]
+    hashtags: Mapped[list[Any]] = jlist()
+    design: Mapped[dict[str, Any]] = jdict()
+    alt_text: Mapped[str] = mapped_column(default="")
+    media_id: Mapped[uuid.UUID | None] = ref("media_assets.id")
+    scheduled_at: Mapped[datetime]
+    approved_hash: Mapped[str] = mapped_column(default="")  # what was approved. Anything else is refused at publishing time
+    # Publishing takes several provider calls. `stage` says how far it got, so a lost worker never posts twice.
+    stage: Mapped[str] = mapped_column(default="")  # "" | created | finishing
+    container_ref: Mapped[str] = mapped_column(default="")
+    next_check_at: Mapped[datetime | None]
+    attempts: Mapped[int] = mapped_column(default=0)
+    provider_ref: Mapped[str | None]
+    permalink: Mapped[str] = mapped_column(default="")
+    published_at: Mapped[datetime | None]
+    error: Mapped[str] = mapped_column(default="")
+    metrics: Mapped[dict[str, Any]] = jdict()
+    metrics_at: Mapped[datetime | None]
+    simulated: Mapped[bool] = mapped_column(default=False)
+
+
+class AdSet(Tenant, Base):
+    """One approved audience inside a Meta campaign, with its share of the approved budget."""
+
+    __tablename__ = "ad_sets"
+    __table_args__ = (one_of("status", "active", "paused"), CheckConstraint("budget >= 0", name="budget_positive"))
+    campaign_id: Mapped[uuid.UUID] = ref("campaigns.id", null=False, cascade=True)
+    position: Mapped[int]
+    name: Mapped[str]
+    audience: Mapped[dict[str, Any]] = jdict()
+    budget: Mapped[Decimal]
+    status: Mapped[str] = mapped_column(default="active")
+    provider_ref: Mapped[str | None]
+
+
+class Ad(Tenant, Base):
+    __tablename__ = "ads"
+    __table_args__ = (one_of("status", "active", "paused"),)
+    campaign_id: Mapped[uuid.UUID] = ref("campaigns.id", null=False, cascade=True)
+    ad_set_id: Mapped[uuid.UUID] = ref("ad_sets.id", null=False, cascade=True)
+    position: Mapped[int]
+    name: Mapped[str]
+    creative: Mapped[dict[str, Any]] = jdict()
+    status: Mapped[str] = mapped_column(default="active")
+    provider_ref: Mapped[str | None]
+
+
+class AdMetricDaily(Tenant, Base):
+    __tablename__ = "ad_metrics_daily"
+    __table_args__ = (UniqueConstraint("ad_id", "day"),)
+    ad_id: Mapped[uuid.UUID] = ref("ads.id", null=False, cascade=True)
+    day: Mapped[date]
+    impressions: Mapped[int] = mapped_column(default=0)
+    reach: Mapped[int] = mapped_column(default=0)
+    clicks: Mapped[int] = mapped_column(default=0)
+    engagements: Mapped[int] = mapped_column(default=0)
+    spend: Mapped[Decimal] = mapped_column(default=0)
+
+
+class AdChange(Tenant, Base):
+    """Every change the agent made to live advertising, with the numbers it acted on."""
+
+    __tablename__ = "ad_changes"
+    campaign_id: Mapped[uuid.UUID] = ref("campaigns.id", null=False, cascade=True)
+    kind: Mapped[str]  # pause_ad | pause_audience | move_budget | raise_budget
+    title: Mapped[str]
+    reason: Mapped[str]
+    evidence: Mapped[list[Any]] = jlist()
+    amount: Mapped[Decimal] = mapped_column(default=0)
+    at: Mapped[datetime]
 
 
 class SimEvent(Tenant, Base):

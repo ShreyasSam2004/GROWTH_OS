@@ -26,7 +26,16 @@ from growthos.models import (
     SimEvent,
     WebhookEvent,
 )
-from growthos.services import appointments, campaigns, followups, inbound, optimiser, simulator
+from growthos.services import (
+    appointments,
+    autopilot,
+    campaigns,
+    followups,
+    inbound,
+    optimiser,
+    simulator,
+    social,
+)
 from growthos.services.common import activity, get_org, norm_phone
 
 log = logging.getLogger(__name__)
@@ -74,6 +83,11 @@ def send_campaign(org_id: uuid.UUID, campaign_id: uuid.UUID) -> None:
         campaigns.send_campaign_batch(db, campaign_id)
 
 
+def publish_post(org_id: uuid.UUID, post_id: uuid.UUID) -> None:
+    with tenant_session(org_id) as db:
+        social.publish(db, post_id)
+
+
 def process_webhook(org_id: uuid.UUID, event_id: uuid.UUID) -> None:
     """Handle one stored provider event. Failures are kept and retried by `recover`."""
     try:
@@ -114,6 +128,8 @@ def tick(org_id: uuid.UUID) -> None:
         for cid in db.scalars(select(Campaign.id).where(Campaign.channel == "email", Campaign.status == "active",
                                                         Campaign.id.in_(select(Message.campaign_id).where(Message.status == "queued")))):
             enqueue(db, "send_campaign", cid)
+        for pid in social.due_ids(db):
+            enqueue(db, "publish_post", pid)
         t = utcnow()
         for s in db.scalars(select(AgentSchedule).where(AgentSchedule.enabled, AgentSchedule.next_run_at <= t).with_for_update(skip_locked=True)):
             s.next_run_at = t + timedelta(days=s.every_days)
@@ -165,7 +181,20 @@ def hourly(org_id: uuid.UUID) -> None:
         optimiser.auto_rules(db)
         optimiser.generate(db)
 
-    for part in (metrics, calendar, mailbox, rules):
+    def insights(db: Session) -> None:
+        social.refresh_insights(db)
+
+    def tuning(db: Session) -> None:
+        autopilot.tune_all(db)
+
+    def content_plan(db: Session) -> None:
+        if a := autopilot.fill_calendar(db):
+            enqueue(db, "execute_approval", a.id)
+
+    def new_campaign(db: Session) -> None:
+        autopilot.draft_campaign(db)
+
+    for part in (metrics, calendar, mailbox, insights, tuning, rules, content_plan, new_campaign):
         try:
             with tenant_session(org_id) as db:
                 part(db)
@@ -205,4 +234,4 @@ def for_every_org(job: Callable[[uuid.UUID], Any]) -> None:
             log.exception("%s failed for organisation %s", job.__name__, org_id)
 
 
-JOBS: dict[str, Callable[..., Any]] = {f.__name__: f for f in (run_agent, execute_approval, send_campaign, process_webhook, tick, recover, hourly, retention)}
+JOBS: dict[str, Callable[..., Any]] = {f.__name__: f for f in (run_agent, execute_approval, send_campaign, publish_post, process_webhook, tick, recover, hourly, retention)}

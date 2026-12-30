@@ -9,6 +9,10 @@ export const dayTime = (v: string) => new Intl.DateTimeFormat("en-IN", { weekday
 export const clock = (v: string) => new Intl.DateTimeFormat("en-IN", { hour: "numeric", minute: "2-digit", timeZone: TZ }).format(new Date(v));
 export const dateKey = (v: string | Date) => new Intl.DateTimeFormat("en-CA", { timeZone: TZ }).format(new Date(v));
 
+/** To and from the value of a date and time field, always in the business's own time. */
+export const toField = (v: string) => `${dateKey(v)}T${new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: TZ }).format(new Date(v))}`;
+export const fromField = (v: string) => `${v}:00+05:30`;
+
 /** Relative to `now`, which is the demo clock in demo workspaces. */
 export function ago(v: string, now: string | Date = new Date()) {
   const s = (new Date(now).getTime() - new Date(v).getTime()) / 1000;
@@ -26,7 +30,7 @@ export const words = (v: string) => {
 };
 
 export const CHANNEL: Record<string, string> = {
-  email: "Email outreach", google_ads: "Google search ads", meta_ads: "Facebook and Instagram ads", seo: "Search content", social: "Social posts",
+  email: "Email outreach", google_ads: "Google search ads", meta_ads: "Facebook and Instagram ads", seo: "Search content", social: "Facebook and Instagram posts", autopilot: "Standing permission",
   referral: "Referral programme", landing_page: "Landing page", direct: "Direct or not recorded", web: "Website chat", whatsapp: "WhatsApp",
 };
 export const channelName = (v: string) => CHANNEL[v] ?? words(v);

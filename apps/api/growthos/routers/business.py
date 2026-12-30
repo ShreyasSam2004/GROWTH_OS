@@ -18,7 +18,7 @@ from growthos.core.security import encrypt_json
 from growthos.industries.base import get_industry
 from growthos.models import AuditLog, Integration, Knowledge, Organization, Suppression, UsageRecord
 from growthos.routers.deps import ORG_COOKIE, Db, Me, Principal, dump, need
-from growthos.services import campaigns, knowledge, profile, simulator
+from growthos.services import campaigns, knowledge, meta_connect, profile, simulator
 from growthos.services.appointments import DEFAULT_HOURS
 from growthos.services.common import api_spend, audit, budget_month, get_or_404, get_org
 from growthos.services.leads import suppress
@@ -223,13 +223,13 @@ def list_integrations(db: Db, _: Me) -> list[dict[str, Any]]:
         UsageRecord.created_at >= since, UsageRecord.simulated == (org.mode == "demo")).group_by(UsageRecord.provider))}
     out = []
     for p in PROVIDERS.values():
-        if p.module and p.module != org.industry:
+        if p.shares or (p.module and p.module != org.industry):
             continue
         i = rows.get(p.key)
         status = "simulated" if org.mode == "demo" else "ready" if not p.needs_credentials else i.status if i and i.credentials else "not_connected"
         n, c = usage.get(p.key, (0, 0))
         out.append({"key": p.key, "name": p.name, "category": p.category, "purpose": p.purpose, "permissions": p.permissions, "docs": p.docs, "status": status,
-                    "has_credentials": bool(i and i.credentials), "needs_credentials": p.needs_credentials, "config": dict(i.config) if i else {}, "last_tested_at": i.last_tested_at if i else None,
+                    "has_credentials": bool(i and i.credentials), "needs_credentials": p.needs_credentials, "config": {k: v for k, v in i.config.items() if k != "meta_user_id"} if i else {}, "last_tested_at": i.last_tested_at if i else None,
                     "last_error": i.last_error if i else "", "usage": n, "cost": c, "unit_cost": p.unit_cost,
                     "fields": [{"key": f.key, "label": f.label, "secret": f.secret, "required": f.required, "help": f.help} for f in p.fields]})
     s = get_settings()
@@ -243,7 +243,7 @@ def list_integrations(db: Db, _: Me) -> list[dict[str, Any]]:
 @router.put("/integrations/{provider}")
 def save_integration(provider: str, body: dict[str, str], db: Db, p: Admin) -> dict[str, bool]:
     spec = PROVIDERS.get(provider)
-    if spec is None or not spec.needs_credentials:
+    if spec is None or not spec.needs_credentials or spec.shares:
         raise NotFound("Integration not found")
     old = credentials(db, provider) or {}
     # Blank secrets mean "keep the saved one"; secrets are never sent back to the browser.
@@ -281,6 +281,7 @@ def test_integration(provider: str, db: Db, p: Admin) -> dict[str, Any]:
 def disconnect(provider: str, db: Db, p: Admin) -> dict[str, bool]:
     row = db.scalar(select(Integration).where(Integration.provider == provider))
     if row:
+        meta_connect.release(db, row)
         db.delete(row)
         audit(db, p.name, "integration.removed", None, provider=provider)
     return {"ok": True}

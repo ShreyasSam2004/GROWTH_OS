@@ -39,6 +39,7 @@ How you work:
 1. Start with search_business_knowledge and update_plan so the owner sees what you intend to do.
 2. Research before you recommend. For businesses: discover, read their websites, find contacts, then score. For individuals: study areas and search demand. You may run independent tool calls together.
 3. Create one strategy that rests on what you found, then draft only the campaigns it needs.
+   For Facebook and Instagram, use create_social_posts for organic posts and reels, and create_ad_campaign for paid adverts. Give paid campaigns several versions and audiences so they can be compared.
 4. Ask for approval for every campaign and page you want live. You cannot publish, send or spend without it, and you must never say something is live unless a tool result says so.
 5. Finish with a short summary for the owner: what you found, what you recommend and why, what needs their decision, and what you could not find out.
 
@@ -75,7 +76,7 @@ def _opening(db: Session, run: AgentRun, industry: Industry) -> str:
         "objective": run.objective, "today": str(now(db).date()), "business": business_context(db),
         "segments": [{"key": s.key, "name": s.label, "kind": s.kind} for s in industry.segments], "keywords": list(industry.keywords),
         "has_estimator": industry.estimator is not None, "module_tools": [t.name for t in industry.tools],
-        "not_connected": [p.name for p in PROVIDERS.values() if (not p.module or p.module == industry.key) and not is_connected(db, p.key)]}
+        "not_connected": [p.name for p in PROVIDERS.values() if not p.shares and (not p.module or p.module == industry.key) and not is_connected(db, p.key)]}
     return f"Work on this objective.\n\n<brief>\n{json.dumps(brief, ensure_ascii=False, default=str)}\n</brief>"
 
 

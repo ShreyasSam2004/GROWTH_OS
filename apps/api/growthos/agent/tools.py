@@ -17,7 +17,17 @@ from growthos.core.errors import DomainError, Invalid
 from growthos.core.money import inr
 from growthos.industries.base import Industry
 from growthos.models import Approval, Campaign, Contact, Experiment, LandingPage, Lead, MarketArea
-from growthos.services import analytics, appointments, content, followups, knowledge, optimiser
+from growthos.services import (
+    analytics,
+    appointments,
+    autopilot,
+    content,
+    followups,
+    knowledge,
+    meta_ads,
+    optimiser,
+    social,
+)
 from growthos.services import campaigns as camp
 from growthos.services.common import (
     activity,
@@ -376,8 +386,9 @@ def create_ad_campaign(ctx: ToolContext, a: CreateAdCampaign) -> dict[str, Any]:
         if a.keywords:
             body["keywords"] = a.keywords
     else:
-        body = ctx.write("meta_ads", f"Write a Facebook and Instagram lead ad. {STYLE} Do not imply you know anything personal about the reader. Describe an honest image, with no before-and-after claims. Leave image_hash empty.",
-                         facts, content.MetaAdsContent).model_dump()
+        body, usage = meta_ads.write_ads(ctx.db, ctx.llm, facts)
+        ctx.account(usage)
+        body = meta_ads.afford(body, Decimal(str(a.budget_total)), a.days)
     known = {x.name: x for x in ctx.db.scalars(select(MarketArea).where(MarketArea.name.in_(a.focus_areas)))}
     points = [{"name": n, "lat": x.lat, "lng": x.lng, "radius_km": 4} for n, x in known.items()]
     c = camp.create_campaign(ctx.db, name=a.name, channel=a.channel, segment="b2c", content=body, budget_total=Decimal(str(round(a.budget_total, 2))), days=a.days,
@@ -443,15 +454,49 @@ def create_referral(ctx: ToolContext, a: CreateReferral) -> dict[str, Any]:
 
 
 class CreateSocial(Args):
-    """Draft posts for Facebook, Instagram and Google Business Profile. The owner posts them; GrowthOS does not publish organic posts."""
+    """Plan organic Facebook and Instagram posts and reels: captions, hashtags, branded pictures, videos and posting times. After approval they are published automatically at those times."""
     name: str = Field(max_length=100)
-    angle: str = Field(max_length=300)
+    theme: str = Field(max_length=300, description="What these posts should help with, and for whom")
+    posts: int = Field(default=4, ge=1, le=12)
+    posts_per_week: int = Field(default=4, ge=1, le=14)
+    reels: int = Field(default=1, ge=0, le=3, description="How many of the posts should be short videos")
+    platforms: list[Literal["facebook", "instagram"]] = Field(default=["facebook", "instagram"], min_length=1, max_length=2)
+    landing_page_id: str = ""
 
 
 def create_social(ctx: ToolContext, a: CreateSocial) -> dict[str, Any]:
-    body = ctx.write("social", f"Write three useful posts, one per platform. {STYLE}", {**business_context(ctx.db), "angle": a.angle}, content.SocialContent)
-    c = camp.create_campaign(ctx.db, name=a.name, channel="social", segment="b2c", content=body.model_dump(), rationale=a.angle, run_id=ctx.run_id)
-    return {"campaign_id": str(c.id), "status": "draft"}
+    page = get_or_404(ctx.db, LandingPage, a.landing_page_id, "Landing page").id if a.landing_page_id else social.landing_page(ctx.db)
+    plan, usage = social.write_plan(ctx.db, ctx.llm, theme=a.theme, count=a.posts, reels=a.reels, platforms=list(a.platforms))
+    ctx.account(usage)
+    c = social.create_plan(ctx.db, name=a.name, theme=plan.theme, posts=plan.posts, per_week=a.posts_per_week, rationale=a.theme, landing_page_id=page, run_id=ctx.run_id)
+    rows = social.posts_of(ctx.db, c.id)
+    videos = sum(p.format == "reel" for p in plan.posts)
+    ctx.note(f"Prepared {len(plan.posts)} posts for Facebook and Instagram", f"With pictures{f' and {videos} reel' + ('s' if videos > 1 else '') if videos else ''}, captions and posting times", campaign_id=str(c.id))
+    return {"campaign_id": str(c.id), "status": "draft", "posts": [{"platform": p.platform, "format": p.format, "at": p.scheduled_at, "caption": p.caption[:120]} for p in rows]}
+
+
+class ReviewSocial(Args):
+    """See how Facebook and Instagram are doing: each post, each paid audience and each advert, with the changes already made automatically."""
+
+
+def review_social(ctx: ToolContext, a: ReviewSocial) -> dict[str, Any]:
+    from growthos.services import social_report
+
+    r = social_report.results(ctx.db, 30)
+    ctx.note("Reviewed Facebook and Instagram", f"{r['totals']['reach']:,} people reached and {r['totals']['leads']} leads in 30 days")
+    return {k: r[k] for k in ("totals", "organic", "paid", "best_posts", "campaigns", "changes")}
+
+
+class TuneMetaAds(Args):
+    """Improve live Facebook and Instagram adverts now, inside the owner's standing permission: pause weak adverts and audiences, move budget to better ones, and grow campaigns that meet the target cost. Does nothing without that permission. Each campaign is adjusted at most once a day."""
+
+
+def tune_meta_ads(ctx: ToolContext, a: TuneMetaAds) -> dict[str, Any]:
+    if autopilot.permission(ctx.db) is None:
+        raise Invalid("The owner has not given a standing permission for changing live adverts. They can turn it on under Facebook & Instagram, Autopilot.")
+    n = autopilot.tune_all(ctx.db)
+    ctx.note(f"Made {n} change{'s' if n != 1 else ''} to live adverts" if n else "No adverts needed changing")
+    return {"changes_made": n}
 
 
 class ProposeExperiment(Args):
@@ -589,7 +634,7 @@ CORE_TOOLS: tuple[ToolSpec, ...] = (
     ToolSpec("create_ad_campaign", "Drafting an ad campaign", CreateAdCampaign, create_ad_campaign, "write", timeout_s=180),
     ToolSpec("create_email_campaign", "Writing personal emails", CreateEmailCampaign, create_email_campaign, "write", timeout_s=240),
     ToolSpec("create_referral_campaign", "Drafting a referral programme", CreateReferral, create_referral, "write", timeout_s=180),
-    ToolSpec("create_social_posts", "Drafting social posts", CreateSocial, create_social, "write", timeout_s=180),
+    ToolSpec("create_social_posts", "Preparing posts and reels", CreateSocial, create_social, "write", timeout_s=300, attempts=1),
     ToolSpec("propose_experiment", "Setting up a comparison", ProposeExperiment, propose_experiment, "write"),
     ToolSpec("request_approval", "Asking for your approval", RequestApproval, request_approval, "write"),
     ToolSpec("launch_approved_campaign", "Launching an approved campaign", LaunchApproved, launch_approved, "external", attempts=1, timeout_s=120),
@@ -598,6 +643,8 @@ CORE_TOOLS: tuple[ToolSpec, ...] = (
     ToolSpec("find_appointment_slots", "Checking the calendar", FindSlots, find_slots, providers=("google_calendar",)),
     ToolSpec("book_appointment", "Booking an appointment", BookAppointment, book_appointment, "write", ("google_calendar",), attempts=1),
     ToolSpec("review_performance", "Reviewing results", ReviewPerformance, review_performance),
+    ToolSpec("review_social_media", "Reviewing Facebook and Instagram", ReviewSocial, review_social),
+    ToolSpec("tune_meta_ads", "Improving live adverts", TuneMetaAds, tune_meta_ads, "external", ("meta_ads",), timeout_s=180, attempts=1),
     ToolSpec("recommend_actions", "Preparing recommendations", RecommendActions, recommend_actions, "write"),
 )
 

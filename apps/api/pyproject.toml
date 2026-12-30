@@ -23,6 +23,8 @@ dependencies = [
   "python-multipart>=0.0.18",
   "tzdata>=2024.2",
   "packaging>=24",
+  "pillow>=11.1",
+  "imageio-ffmpeg>=0.6",
 ]
 
 [dependency-groups]

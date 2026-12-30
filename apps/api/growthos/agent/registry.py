@@ -86,5 +86,5 @@ class ToolSpec:
         s.pop("title", None)
         desc = s.pop("description", self.label)
         limits = {"read": "Read only.", "write": "Saves drafts or records inside GrowthOS. Nothing is published or sent.",
-                  "external": "Acts outside GrowthOS and only works after the owner's approval."}[self.permission]
+                  "external": "Acts outside GrowthOS and only works within an approval the owner has given."}[self.permission]
         return {"name": self.name, "description": f"{' '.join(desc.split())} {limits}", "input_schema": s}

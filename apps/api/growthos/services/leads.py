@@ -30,7 +30,7 @@ from growthos.services.common import activity, norm_email, norm_phone, slugify
 from growthos.services.scoring import score_lead
 
 FREE_MAIL = {"gmail.com", "yahoo.com", "outlook.com", "hotmail.com", "icloud.com", "rediffmail.com", "yahoo.co.in", "proton.me"}
-MERGEABLE = ("email", "phone", "website", "address", "locality", "city", "lat", "lng", "category", "timeline", "campaign_id")
+MERGEABLE = ("email", "phone", "website", "address", "locality", "city", "lat", "lng", "category", "timeline", "campaign_id", "ad_id")
 SOURCES = {"landing_page": "your landing page", "meta_lead_form": "a Facebook or Instagram form", "web_chat": "website chat", "whatsapp": "WhatsApp", "referral": "a referral link"}
 FIELDS = set(MERGEABLE) | {"type", "name", "source", "run_id", "owner_id", "deal_value", "language", "tags", "stage", "intent",
                           "provider_content_expires_at", "email_status"}

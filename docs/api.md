@@ -23,7 +23,8 @@ The full reference with every field is generated from the code: open `/api/docs`
 | Business, knowledge, settings, integrations | `/profile`, `/knowledge`, `/settings`, `/integrations`, `/automation`, `/audit`, `/suppressions` | Varies, mostly admin |
 | Agent and approvals | `/runs`, `/schedules`, `/approvals` | Marketer to run, admin to approve |
 | Campaigns, pages, results | `/campaigns`, `/pages`, `/analytics`, `/recommendations`, `/areas` | Marketer |
+| Facebook and Instagram | `/social/*` | Marketer to plan and edit, admin to connect and set autopilot |
 | Customers, conversations, visits | `/leads`, `/conversations`, `/appointments`, `/slots` | Sales |
 | Public, no sign-in | `/public/*` | None. Limited by address |
-| Webhooks | `/webhooks/meta`, `/webhooks/email/{slug}` | Signature |
+| Webhooks | `/webhooks/meta`, `/webhooks/meta/deauthorize`, `/webhooks/meta/delete-data`, `/webhooks/email/{slug}` | Signature |
 | Health | `/health`, `/ready` | None |

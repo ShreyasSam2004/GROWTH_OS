@@ -15,7 +15,7 @@ import { api, useAction, useApi } from "@/lib/api";
 import { channelName, inr } from "@/lib/format";
 import type { LandingPage, Lead } from "@/lib/types";
 
-const CHANNELS = ["google_ads", "meta_ads", "email", "social", "referral"];
+const CHANNELS = ["google_ads", "meta_ads", "email", "referral"];
 
 export function NewCampaign({ pages }: { pages: LandingPage[] }) {
   const router = useRouter();
@@ -29,7 +29,7 @@ export function NewCampaign({ pages }: { pages: LandingPage[] }) {
   const reachable = leads.data?.leads.filter((l) => l.email && l.email_status !== "invalid") ?? [];
   const ads = channel === "google_ads" || channel === "meta_ads";
   const content = contents[channel] ?? (schema.data ? (blank(schema.data) as Record<string, unknown>) : {});
-  const free = Number(settings.monthly_budget) - Number(settings.budget_committed) - Number(settings.budget_spent);
+  const free = Number(settings.monthly_budget) - Math.max(Number(settings.budget_committed), Number(settings.budget_spent));
   const create = useAction((f: Record<string, FormDataEntryValue>) =>
     api<{ id: string }>("/campaigns", {
       body: { name: f.name, channel, segment: channel === "email" ? "b2b" : "b2c", content, budget_total: ads ? f.budget : 0, days: ads ? Number(f.days) : 30, landing_page_id: ads ? f.page || null : null, lead_ids: [...chosen] },

@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from growthos.adapters.registry import get_adapter
 from growthos.core.db import now, org_of
-from growthos.models import Campaign, Conversation, Lead, Message
+from growthos.models import Ad, Campaign, Conversation, Lead, Message
 from growthos.services import appointments
 from growthos.services.common import get_org
 from growthos.services.leads import capture_lead, move_stage
@@ -72,9 +72,11 @@ def ingest_meta_lead(db: Session, leadgen_id: str) -> Lead:
     data = get_adapter(db, "meta_ads").lead(leadgen_id)
     f: dict[str, Any] = data["fields"]
     campaign_id = db.scalar(select(Campaign.id).where(Campaign.provider_ref == data["campaign_id"])) if data.get("campaign_id") else None
+    ad = db.scalar(select(Ad).where(Ad.provider_ref == str(data["ad_id"]))) if data.get("ad_id") else None
+    campaign_id = campaign_id or (ad.campaign_id if ad else None)
     extra = {k: v for k, v in f.items() if k not in ("full_name", "phone_number", "email", "city")}
     lead, _ = capture_lead(db, {"type": "b2c", "name": f.get("full_name") or "Unnamed enquiry", "phone": f.get("phone_number"), "email": f.get("email"),
-                                "city": f.get("city", ""), "campaign_id": campaign_id, "source": "meta_lead_form", "attributes": extra},
+                                "city": f.get("city", ""), "campaign_id": campaign_id, "ad_id": ad.id if ad else None, "source": "meta_lead_form", "attributes": extra},
                            consent={"phone": bool(f.get("phone_number")), "email": bool(f.get("email"))}, wording="Submitted a Meta lead form",
                            requirement="; ".join(f"{k.replace('_', ' ')}: {v}" for k, v in extra.items()))
     return lead

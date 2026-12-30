@@ -53,7 +53,7 @@ def request_json(provider: str, method: str, url: str, *, attempts: int = 3, tim
             raise ProviderError(
                 f"{provider} returned {r.status_code}: {_error_text(r)}",
                 retryable=r.status_code == 429 or (r.status_code >= 500 and idempotent),
-                provider=provider, http_status=r.status_code,
+                provider=provider, http_status=r.status_code, provider_code=_error_code(r),
                 **({"retry_after": retry_after} if retry_after.isdigit() else {}),
             )
         return r.json() if r.content else {}
@@ -65,9 +65,16 @@ def _error_text(r: httpx.Response) -> str:
     try:
         body = r.json()
         err = body.get("error", body) if isinstance(body, dict) else body
-        return str(err.get("message", err) if isinstance(err, dict) else err)[:300]
+        return str((err.get("error_user_msg") or err.get("message", err)) if isinstance(err, dict) else err)[:300]
     except ValueError:
         return r.text[:200]
+
+
+def _error_code(r: httpx.Response) -> Any:
+    try:
+        return r.json()["error"]["code"]
+    except (ValueError, KeyError, TypeError):
+        return None
 
 
 def resolve_public(host: str, port: int) -> str:

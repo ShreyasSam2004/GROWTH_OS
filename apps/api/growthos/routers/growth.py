@@ -21,6 +21,7 @@ from growthos.core.errors import Conflict, Invalid
 from growthos.core.ratelimit import hit
 from growthos.models import (
     Activity,
+    AdChange,
     AgentEvent,
     AgentRun,
     AgentSchedule,
@@ -40,8 +41,9 @@ from growthos.models import (
     ToolCall,
 )
 from growthos.routers.deps import Db, Me, Principal, dump, need, principal
+from growthos.routers.social import show
 from growthos.services import campaigns as camp
-from growthos.services import optimiser
+from growthos.services import meta_ads, optimiser, social
 from growthos.services.analytics import report
 from growthos.services.common import api_spend, audit, budget_month, get_or_404, get_org
 from growthos.services.content import CONTENT_MODELS, validate_content
@@ -274,7 +276,7 @@ def _experiment(db: Session, x: Experiment) -> dict[str, Any]:
 
 class CampaignIn(BaseModel):
     name: str = Field(min_length=3, max_length=120)
-    channel: Literal["google_ads", "meta_ads", "social", "referral", "email"]
+    channel: Literal["google_ads", "meta_ads", "referral", "email"]  # posts are planned under /social
     segment: Literal["b2b", "b2c"] = "b2c"
     content: dict[str, Any]
     budget_total: Decimal = Field(default=Decimal(0), ge=0, le=10**8)
@@ -316,6 +318,8 @@ def read_campaign(cid: uuid.UUID, db: Db, _: Me) -> dict[str, Any]:
                 messages=[dump(m, "id", "lead_id", "to_address", "subject", "body", "status", "error", "at", lead=n) for m, n in messages],
                 leads=[dump(x, "id", "name", "locality", "stage", "score", "created_at") for x in leads],
                 approvals=[_approval(a) for a in db.scalars(select(Approval).where(Approval.subject_id == cid, Approval.status != "superseded").order_by(Approval.created_at.desc()))],
+                posts=show(db, social.posts_of(db, cid)) if c.channel == "social" else [], ad_sets=meta_ads.performance(db, c) if c.channel == "meta_ads" else [],
+                changes=[dump(x, "id", "kind", "title", "reason", "evidence", "amount", "at") for x in db.scalars(select(AdChange).where(AdChange.campaign_id == cid).order_by(AdChange.at.desc()).limit(40))],
                 referral_links=[dump(x, "id", "code", "clicks", referrer=n, url=f"{camp.get_settings().public_web_url}/r/{x.code}") for x, n in links])
 
 
@@ -337,11 +341,15 @@ def edit_campaign(cid: uuid.UUID, body: CampaignEdit, db: Db, p: Marketer) -> di
         raise Conflict("This campaign is being launched")
     c.name = body.name or c.name
     if body.content is not None:
+        if c.channel == "social":
+            raise Invalid("Edit the posts themselves")
         c.content = validate_content(c.channel, body.content)
     if c.channel in camp.ADS:
         c.budget_total = body.budget_total or c.budget_total
         days = body.days or int(c.audience["days"])
         c.audience = {**c.audience, "days": days}
+        if c.channel == "meta_ads":
+            c.content, c.audience = meta_ads.prepare(db, dict(c.content), dict(c.audience), c.budget_total, days)
         c.daily_budget = (c.budget_total / days).quantize(Decimal("0.01"))
     for mid, change in (body.messages or {}).items():
         m = db.get(Message, mid)

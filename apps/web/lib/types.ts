@@ -26,11 +26,11 @@ export type PageContent = { headline: string; subheadline: string; meta_descript
 export type LandingPage = { id: string; slug: string; title: string; kind: string; language: "en" | "ta"; status: "draft" | "published" | "archived"; views: number; content: PageContent; url: string; enquiries: number; published_at: string | null };
 
 export type Approval = {
-  id: string; kind: string; title: string; summary: string; subject_type: "campaign" | "landing_page"; subject_id: string; amount: string; status: string; run_id: string | null; requested_by: string;
+  id: string; kind: string; title: string; summary: string; subject_type: "campaign" | "landing_page" | "organization"; subject_id: string; amount: string; status: string; run_id: string | null; requested_by: string;
   decided_at: string | null; decision_note: string; created_at: string; result: { error?: string; url?: string; note?: string; queued?: number };
-  payload: { channel?: string; content?: Record<string, unknown>; audience?: Audience; daily_budget?: string; budget_total?: string; messages?: { to: string; subject: string; body: string }[]; title?: string; landing_page_id?: string | null };
+  payload: { channel?: string; posts?: PlannedPost[]; content?: Record<string, unknown>; audience?: Audience; daily_budget?: string; budget_total?: string; messages?: { to: string; subject: string; body: string }[]; title?: string; landing_page_id?: string | null };
 };
-export type Audience = { days?: number; areas?: string[]; geo?: { points?: unknown[] }; [k: string]: unknown };
+export type Audience = { days?: number; areas?: string[]; audiences?: { name: string; areas: string[]; unknown?: string[]; age_min: number; age_max: number }[]; geo?: { points?: unknown[] }; [k: string]: unknown };
 
 export type RunEvent = { seq: number; type: string; title: string; detail: string; data: Record<string, unknown>; created_at: string };
 export type Strategy = { summary?: string; focus_segments?: string[]; focus_areas?: string[]; channels?: { channel: string; segment: string; budget: number; why: string }[]; messages?: string[]; success_measures?: string[]; risks?: string[] };
@@ -74,9 +74,38 @@ export type Experiment = {
 export type CampaignDetail = Campaign & {
   content: Record<string, unknown>; page: LandingPage | null; daily: { day: string; impressions: number; clicks: number; spend: string }[];
   messages: { id: string; lead_id: string; lead: string; to_address: string; subject: string; body: string; status: string; error: string; at: string }[];
-  leads: { id: string; name: string; locality: string; stage: string; score: number; created_at: string }[]; approvals: Approval[]; referral_links: { id: string; code: string; clicks: number; referrer: string | null; url: string }[];
+  leads: { id: string; name: string; locality: string; stage: string; score: number; created_at: string }[]; approvals: Approval[]; posts: SocialPost[]; ad_sets: AdSet[]; changes: AdChange[]; referral_links: { id: string; code: string; clicks: number; referrer: string | null; url: string }[];
 };
 
 export type EstimatorField = { key: string; label: string; label_ta: string; type: "number" | "select"; unit: string; required: boolean; default: number | null; options: string[] };
 export type Estimator = { title: string; fields: EstimatorField[] };
 export type EstimateResult = { headline: string; figures: { label: string; value: string }[]; assumptions: { label: string; value: string }[]; missing: string[]; disclaimer: string };
+
+export type PlannedPost = { id: string; platform: string; format: string; text: string; media_id: string; alt_text: string; at: string };
+export type PostMetrics = { reach?: number; views?: number; engagements?: number; likes?: number; comments?: number; shares?: number; saves?: number; clicks?: number };
+export type SocialPost = {
+  id: string; campaign_id: string; plan: string; plan_status: string; platform: "facebook" | "instagram"; format: "image" | "reel"; status: string; caption: string; hashtags: string[]; design: Record<string, unknown>; alt_text: string;
+  media_id: string | null; scheduled_at: string; published_at: string | null; permalink: string; error: string; metrics: PostMetrics; simulated: boolean;
+};
+type AdNumbers = { impressions: number; clicks: number; engagements: number; reach: number; spend: number; leads: number; qualified: number; won: number; revenue: number; ctr: number | null; cost_per_lead: number | null };
+export type AdSet = AdNumbers & { id: string; name: string; status: string; budget: number; areas: string[]; age_min: number; age_max: number; ads: (AdNumbers & { id: string; name: string; status: string; media_id: string; headline: string; text: string })[] };
+export type AdChange = { id: string; kind: string; title: string; reason: string; evidence: { label: string; value: string }[]; amount: number | string; at: string; campaign_id?: string; campaign?: string };
+type SocialSums = { reach: number; engagements: number; leads: number; qualified: number; conversions: number; revenue: number; spend: number; cost_per_lead: number | null; acquisition_cost: number | null; roi: number | null };
+export type SocialResults = {
+  days: number; since: string; totals: SocialSums; paid: SocialSums & { clicks: number; impressions: number }; organic: SocialSums & { posts: number; measured: number };
+  daily: { day: string; organic_reach: number; paid_reach: number; engagements: number; leads: number; spend: number }[];
+  best_posts: { id: string; platform: string; format: string; caption: string; media_id: string | null; permalink: string; published_at: string; metrics: PostMetrics }[];
+  campaigns: { id: string; name: string; status: string; budget: number; started_at: string | null; last_error: string; period_spend: number; audiences: AdSet[] }[]; changes: AdChange[];
+};
+export type Policy = {
+  enabled: boolean; publish: "ask" | "auto"; posts_per_week: number; reels: boolean; platforms: ("facebook" | "instagram")[]; pause_ads: boolean; shift_budget: boolean; scale: boolean; scale_limit: string; scale_step: number;
+  target_cpl: string | null; draft_campaigns: boolean;
+};
+export type SocialOverview = {
+  connection: {
+    demo: boolean; connected: boolean; sign_in_available: boolean; page: string; instagram: string; ad_account: string; lead_form_id: string; expires_at: string | null; expires_soon: boolean; problems: string[];
+    choosing: { pages: { id: string; name: string; instagram_id: string; instagram_name: string }[]; ad_accounts: { id: string; name: string; currency: string }[]; missing: Partial<Record<"publish" | "instagram" | "ads", string[]>> } | null;
+  };
+  policy: Policy; policy_text: string; in_force: boolean; paused: boolean; added_this_month: string; budget: { limit: string; committed: string };
+  brand: { name: string; primary: string; accent: string; handle: string; logo_id: string }; photos: { id: string; name: string; width: number; height: number; created_at: string }[];
+};

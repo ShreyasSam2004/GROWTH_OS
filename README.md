@@ -4,6 +4,9 @@ A growth department for small businesses, run by an AI agent. The owner describe
 gives a goal in plain words. The agent researches the market, finds prospects, drafts campaigns and asks for approval.
 Once approved, GrowthOS launches them, answers enquiries, books visits, and reports cost, customers and revenue.
 
+On Facebook and Instagram it also plans, designs and publishes posts and reels, and improves adverts every day, inside limits
+the owner sets once.
+
 It works for any industry and keeps every business's data separate. The first module is rooftop solar, built around
 Power World Solar in Chennai.
 
@@ -30,7 +33,8 @@ A five-minute tour:
    page first, because ads lead to it.
 3. Open the published page from **Campaigns**, use the calculator and send an enquiry. Try the chat in English or Tamil.
 4. Find the new customer in **CRM**, with the score, its reasons and the timeline. Take over the chat in **Conversations**.
-5. Press **Skip to next day** a few times, then read **Analytics** and the recommendations on **Overview**.
+5. Open **Facebook & Instagram**: results, the post calendar, and **Autopilot**, where the owner sets the limits.
+6. Press **Skip to next day** a few times, then read **Analytics** and the recommendations on **Overview**.
 
 To create a business of your own, sign up and choose demo or live. A live business uses only real services and says so
 when one is not connected. It never falls back to made-up results.

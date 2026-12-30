@@ -11,7 +11,8 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from growthos.adapters import real, simulated
+from growthos.adapters import meta, real, simulated
+from growthos.adapters.meta import SCOPES
 from growthos.core.db import org_of
 from growthos.core.errors import IntegrationNotConfigured, ProviderError
 from growthos.core.security import decrypt_json
@@ -42,6 +43,7 @@ class Provider:
     test: Callable[[Any], str] | None = None
     module: str = ""  # industry this provider belongs to, if any
     needs_credentials: bool = True
+    shares: str = ""  # uses another provider's connection, and is shown as part of it
 
 
 PROVIDERS: dict[str, Provider] = {}
@@ -81,11 +83,14 @@ for _p in (
               Field("geo_target_id", "Geo target ID", help="Google's location ID for your city")),
              ("Google Ads API access approved by Google", "OAuth scope: adwords"),
              "https://developers.google.com/google-ads/api/docs/start", real.GoogleAds, simulated.SimGoogleAds, test=lambda a: a.test()),
-    Provider("meta_ads", "Meta Ads", "Advertising", "Facebook and Instagram lead campaigns",
+    Provider("meta_ads", "Facebook and Instagram", "Advertising", "Publish posts and reels, run lead adverts and read results",
              (Field("access_token", "System user access token", True), Field("ad_account_id", "Ad account ID"), Field("page_id", "Page ID"),
-              Field("lead_form_id", "Lead form ID")),
-             ("ads_management", "leads_retrieval", "pages_show_list", "pages_read_engagement", "pages_manage_ads", "Meta app review"),
-             "https://developers.facebook.com/docs/marketing-api", real.MetaAds, simulated.SimMetaAds, test=lambda a: a.test()),
+              Field("lead_form_id", "Lead form ID", required=False, help="Needed for adverts. In Meta Business Suite, open Instant forms and copy the form's ID"),
+              Field("instagram_id", "Instagram business account ID", required=False, help="Needed for Instagram posts")),
+             (*SCOPES, "Meta app review for these permissions"),
+             "https://developers.facebook.com/docs/marketing-api", meta.MetaAds, simulated.SimMetaAds, test=lambda a: a.test()),
+    Provider("meta_social", "Facebook and Instagram posts", "Advertising", "Publish posts and reels", (), (),
+             "https://developers.facebook.com/docs/instagram-platform", meta.MetaSocial, simulated.SimMetaSocial, shares="meta_ads"),
     Provider("whatsapp", "WhatsApp Cloud API", "Conversations", "Answer and follow up on WhatsApp",
              (Field("access_token", "System user access token", True), Field("phone_number_id", "Phone number ID"),
               Field("follow_up_template", "Approved follow-up template name", required=False,
@@ -108,14 +113,14 @@ def org_mode(db: Session) -> str:
 
 
 def credentials(db: Session, provider: str) -> dict[str, Any] | None:
-    row = db.scalar(select(Integration).where(Integration.provider == provider))
+    row = db.scalar(select(Integration).where(Integration.provider == (PROVIDERS[provider].shares or provider)))
     return decrypt_json(row.credentials) if row and row.credentials else None
 
 
 def is_connected(db: Session, provider: str) -> bool:
     if org_mode(db) == "demo" or not PROVIDERS[provider].needs_credentials:
         return True
-    return db.scalar(select(Integration.id).where(Integration.provider == provider, Integration.credentials.is_not(None))) is not None
+    return db.scalar(select(Integration.id).where(Integration.provider == (PROVIDERS[provider].shares or provider), Integration.credentials.is_not(None))) is not None
 
 
 def get_adapter(db: Session, provider: str, **context: Any) -> Any:

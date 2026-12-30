@@ -1,21 +1,21 @@
 "use client";
 
-import { ImageIcon } from "lucide-react";
 import { cn } from "cn";
 import { useState, type ReactNode } from "react";
 
 import { Tag } from "@/components/bits";
 import { useApp } from "@/components/app-context";
 import { Disclosure } from "@/components/disclosure";
+import { Media } from "@/components/social";
 import { Button } from "@/components/ui/button";
 import { inr, plural, words } from "@/lib/format";
-import type { PageContent } from "@/lib/types";
+import type { Audience, PageContent } from "@/lib/types";
 
 type FollowUp = { after_days: number; subject: string; body: string };
 type Google = { keywords: string[]; negative_keywords?: string[]; headlines: string[]; descriptions: string[] };
-type Meta = { primary_text: string; headline: string; description?: string; cta?: string; image_brief?: string; image_hash?: string };
+type Meta = { primary_text: string; headline: string; description?: string; cta?: string; image_hash?: string; media_id?: string; design?: { headline?: string }; variants?: Meta[] };
 type Email = { subject: string; body: string; follow_ups?: FollowUp[] };
-type Social = { posts: { platform: string; text: string }[] };
+type Social = { theme?: string; posts?: { platform: string; text: string }[] };
 type Referral = { headline: string; message: string; referrer_reward: string; friend_reward?: string; terms: string };
 
 function Caption({ children }: { children: ReactNode }) {
@@ -88,36 +88,40 @@ export function Chips({ items }: { items: string[] }) {
 }
 
 function MetaPreview({ c }: { c: Meta }) {
+  const versions = [c, ...(c.variants ?? [])];
+  return (
+    <div>
+      {versions.length > 1 && <Caption>{versions.length} versions run side by side, so the better ones can be kept</Caption>}
+      <div className="grid items-start gap-4 md:grid-cols-2 xl:grid-cols-3">
+        {versions.map((v, i) => (
+          <MetaAdvert key={i} c={v} />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function MetaAdvert({ c }: { c: Meta }) {
   const { org } = useApp();
   return (
-    <div className="grid items-start gap-5 md:grid-cols-[minmax(0,22rem)_minmax(0,1fr)]">
-      <div className="overflow-hidden rounded-lg border bg-background">
-        <div className="p-4 pb-3 text-sm">
-          <p className="font-semibold">{org.name}</p>
-          <p className="text-xs text-muted-foreground">Sponsored</p>
-          <p className="mt-2 whitespace-pre-line">{c.primary_text}</p>
-        </div>
-        <div className="grid aspect-[1.9] place-items-center border-y bg-muted px-6 text-center text-xs text-muted-foreground">
-          <span>
-            <ImageIcon className="mx-auto mb-1 size-5" aria-hidden />
-            {c.image_hash ? "Image from your Meta library" : "No image chosen yet"}
-          </span>
-        </div>
-        <div className="flex items-center justify-between gap-3 p-4">
-          <div className="min-w-0">
-            <p className="font-semibold">{c.headline}</p>
-            {c.description && <p className="text-xs text-muted-foreground">{c.description}</p>}
-          </div>
-          <span className="shrink-0 rounded-md bg-secondary px-3 py-1.5 text-xs font-semibold">{words((c.cta ?? "GET_QUOTE").toLowerCase())}</span>
-        </div>
+    <div className="overflow-hidden rounded-lg border bg-background">
+      <div className="p-4 pb-3 text-sm">
+        <p className="font-semibold">{org.name}</p>
+        <p className="text-xs text-muted-foreground">Sponsored</p>
+        <p className="mt-2 whitespace-pre-line">{c.primary_text}</p>
       </div>
-      {c.image_brief && (
-        <div>
-          <Caption>Image to prepare</Caption>
-          <p className="max-w-[60ch] text-sm">{c.image_brief}</p>
-          {!c.image_hash && <p className="mt-2 text-xs text-muted-foreground">A live Meta campaign needs an image hash from your Meta image library. Add it under Edit.</p>}
-        </div>
+      {c.media_id ? (
+        <Media id={c.media_id} alt={c.design?.headline ?? c.headline} className="aspect-square w-full border-y" />
+      ) : (
+        <p className="grid aspect-[1.9] place-items-center border-y bg-muted px-6 text-center text-xs text-muted-foreground">{c.image_hash ? "Picture from your Meta library" : "The picture is made when you save"}</p>
       )}
+      <div className="flex items-center justify-between gap-3 p-4">
+        <div className="min-w-0">
+          <p className="text-sm font-semibold">{c.headline}</p>
+          {c.description && <p className="text-xs text-muted-foreground">{c.description}</p>}
+        </div>
+        <span className="shrink-0 rounded-md bg-secondary px-3 py-1.5 text-xs font-semibold">{words((c.cta ?? "GET_QUOTE").toLowerCase())}</span>
+      </div>
     </div>
   );
 }
@@ -167,6 +171,7 @@ function EmailPreview({ c, messages }: { c: Email; messages?: { to: string; subj
 }
 
 function SocialPreview({ c }: { c: Social }) {
+  if (!c.posts?.length) return c.theme ? <p className="text-sm">{c.theme}</p> : null;
   return (
     <ul className="grid gap-3 md:grid-cols-2">
       {c.posts.map((p, i) => (
@@ -233,11 +238,28 @@ function PagePreview({ c, className }: { c: PageContent; className?: string }) {
   );
 }
 
-export function AudienceLine({ channel, audience, budget, daily }: { channel?: string; audience?: { days?: number; areas?: string[] }; budget?: string; daily?: string }) {
+export function AudienceLine({ channel, audience, budget, daily }: { channel?: string; audience?: Audience; budget?: string; daily?: string }) {
+  const groups = audience?.audiences ?? [];
   const bits = [
     Number(budget) > 0 && `${inr(budget)} in total, about ${inr(daily)} a day`,
     audience?.days && (channel === "google_ads" || channel === "meta_ads") && `Runs for ${plural(audience.days, "day")}`,
-    audience?.areas?.length && `Shown in ${audience.areas.join(", ")}`,
+    !groups.length && audience?.areas?.length && `Shown in ${audience.areas.join(", ")}`,
   ].filter(Boolean);
-  return bits.length ? <p className="text-sm text-muted-foreground">{bits.join(". ")}.</p> : null;
+  if (!bits.length) return null;
+  return (
+    <div className="space-y-2 text-sm text-muted-foreground">
+      <p>{bits.join(". ")}.</p>
+      {groups.length > 0 && (
+        <ul className="space-y-1">
+          {groups.map((g) => (
+            <li key={g.name}>
+              <span className="font-medium text-foreground">{g.name}</span>: people aged {g.age_min} to {g.age_max} in {g.areas.join(", ") || "no known area"}
+              {groups.length > 1 && Number(budget) > 0 && `, starting with ${inr(Number(budget) / groups.length)}`}
+              {!!g.unknown?.length && <span className="text-attention">. Not found on the map: {g.unknown.join(", ")}</span>}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
 }

@@ -2,7 +2,7 @@
 whoever wrote the copy."""
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
 
 from growthos.core.errors import Invalid
 
@@ -42,13 +42,93 @@ class GoogleAdsContent(Content):
         return v
 
 
+Line = Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=70)]
+Tagword = Annotated[str, StringConstraints(strip_whitespace=True, pattern=r"^#?\w{2,40}$")]
+
+
+class ImageDesign(Content):
+    """What a branded picture says. Colours, logo and layout come from the brand kit."""
+    template: Literal["statement", "checklist", "question", "photo"] = "statement"
+    headline: str = Field(default="", max_length=90)
+    points: list[Line] = Field(default_factory=list, max_length=5)
+    footer: str = Field(default="", max_length=60)
+    photo_id: str = Field(default="", max_length=40)  # one of the owner's own uploaded photos
+
+
+class Scene(Content):
+    headline: str = Field(min_length=2, max_length=60)
+    text: str = Field(default="", max_length=130)
+
+
+class PostDesign(Content):
+    image: ImageDesign = Field(default_factory=ImageDesign)
+    scenes: list[Scene] = Field(default_factory=list, max_length=6)
+
+
+class PlannedPost(Content):
+    platforms: list[Literal["facebook", "instagram"]] = Field(min_length=1, max_length=2)
+    format: Literal["image", "reel"] = "image"
+    caption: str = Field(min_length=10, max_length=1800)
+    hashtags: list[Tagword] = Field(default_factory=list, max_length=8)
+    design: PostDesign
+    alt_text: str = Field(default="", max_length=400)
+
+    @field_validator("hashtags")
+    @classmethod
+    def _bare(cls, v: list[str]) -> list[str]:
+        return list(dict.fromkeys(x.lstrip("#") for x in v))
+
+    @model_validator(mode="after")
+    def _complete(self) -> "PlannedPost":
+        if self.format == "reel" and len(self.design.scenes) < 2:
+            raise ValueError("a reel needs at least two scenes")
+        if self.format == "image" and not self.design.image.headline.strip():
+            raise ValueError("write a headline for the picture")
+        return self
+
+
+class SocialPlan(Content):
+    theme: str = Field(max_length=120)
+    posts: list[PlannedPost] = Field(min_length=1, max_length=16)
+
+
+CTA = Literal["LEARN_MORE", "GET_QUOTE", "SIGN_UP", "CONTACT_US"]
+
+
+class MetaVariant(Content):
+    primary_text: str = Field(min_length=20, max_length=600)
+    headline: str = Field(min_length=3, max_length=40)
+    description: str = Field(default="", max_length=60)
+    cta: CTA = "GET_QUOTE"
+    design: ImageDesign = Field(default_factory=ImageDesign)
+    media_id: str = Field(default="", max_length=40)  # set by the server when the picture is made
+
+
+class MetaAudience(Content):
+    name: str = Field(min_length=2, max_length=60)
+    areas: list[str] = Field(default_factory=list, max_length=8)
+    age_min: int = Field(default=25, ge=18, le=65)
+    age_max: int = Field(default=65, ge=18, le=65)
+
+    @model_validator(mode="after")
+    def _ages(self) -> "MetaAudience":
+        if self.age_max < self.age_min:
+            raise ValueError("the oldest age must not be below the youngest")
+        return self
+
+
 class MetaAdsContent(Content):
     primary_text: str = Field(min_length=20, max_length=600)
     headline: str = Field(min_length=3, max_length=40)
     description: str = Field(default="", max_length=60)
-    cta: Literal["LEARN_MORE", "GET_QUOTE", "SIGN_UP", "CONTACT_US"] = "GET_QUOTE"
+    cta: CTA = "GET_QUOTE"
     image_brief: str = Field(default="", max_length=600)
-    image_hash: str = Field(default="", max_length=200)  # from the Meta image library; needed for real launches
+    image_hash: str = Field(default="", max_length=200)  # optional: a picture already in the Meta image library
+    design: ImageDesign = Field(default_factory=ImageDesign)
+    media_id: str = Field(default="", max_length=40)
+    variants: list[MetaVariant] = Field(default_factory=list, max_length=3)  # further versions that run beside the first
+    audiences: list[MetaAudience] = Field(default_factory=list, max_length=3)
+    special_category: Literal["NONE", "HOUSING", "EMPLOYMENT", "CREDIT", "FINANCIAL_PRODUCTS_SERVICES"] = "NONE"
 
 
 class SocialPost(Content):
@@ -57,7 +137,10 @@ class SocialPost(Content):
 
 
 class SocialContent(Content):
-    posts: list[SocialPost] = Field(min_length=1, max_length=10)
+    """A content plan. Its Facebook and Instagram posts are rows of their own; `posts` holds text to post by hand."""
+    theme: str = Field(default="", max_length=120)
+    link: str = Field(default="", max_length=300)  # added to Facebook posts, fixed when the plan is drafted
+    posts: list[SocialPost] = Field(default_factory=list, max_length=10)
 
 
 class ReferralContent(Content):

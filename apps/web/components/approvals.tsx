@@ -8,6 +8,7 @@ import { useState } from "react";
 import { useApp } from "@/components/app-context";
 import { Simulated, Status } from "@/components/bits";
 import { AudienceLine, ContentPreview } from "@/components/content-preview";
+import { PostsPreview } from "@/components/social";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { api, useAction } from "@/lib/api";
@@ -26,8 +27,8 @@ export function ApprovalCard({ a, open: initial = false }: { a: Approval; open?:
   });
   const retry = useAction(() => api(`/approvals/${a.id}/retry`, { method: "POST" }), { success: "Ready for a fresh decision" });
   const pending = a.status === "pending";
-  const channel = a.payload.channel ?? "landing_page";
-  const href = a.subject_type === "campaign" ? `/campaigns/${a.subject_id}` : `/campaigns/pages/${a.subject_id}`;
+  const channel = a.kind === "autopilot" ? "autopilot" : (a.payload.channel ?? "landing_page");
+  const href = a.kind === "autopilot" ? "/social?tab=autopilot" : a.subject_type === "campaign" ? `/campaigns/${a.subject_id}` : `/campaigns/pages/${a.subject_id}`;
   return (
     <article className={cn("rounded-xl border bg-card", pending && "border-attention-line")}>
       <div className="flex flex-wrap items-start gap-x-4 gap-y-3 p-5">
@@ -35,7 +36,7 @@ export function ApprovalCard({ a, open: initial = false }: { a: Approval; open?:
           <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
             <span>{channelName(channel)}</span>
             {!pending && <Status value={a.status} />}
-            {demo && <Simulated>Simulated in demo</Simulated>}
+            {demo && a.kind !== "autopilot" && <Simulated>Simulated in demo</Simulated>}
           </div>
           <h3 className="mt-1 font-sans text-[0.95rem] font-semibold">{a.title}</h3>
           <p className="mt-0.5 text-sm text-muted-foreground">{a.summary}</p>
@@ -112,7 +113,8 @@ export function ApprovalCard({ a, open: initial = false }: { a: Approval; open?:
         {open && (
           <div className="space-y-4 px-5 pt-1 pb-5">
             <AudienceLine channel={channel} audience={a.payload.audience} budget={a.payload.budget_total} daily={a.payload.daily_budget} />
-            {a.payload.content && <ContentPreview channel={channel} content={a.payload.content} messages={a.payload.messages} />}
+            {a.kind === "autopilot" && <p className="text-sm">{a.summary}</p>}
+            {a.payload.posts?.length ? <PostsPreview posts={a.payload.posts} /> : a.payload.content && <ContentPreview channel={channel} content={a.payload.content} messages={a.payload.messages} />}
           </div>
         )}
       </div>

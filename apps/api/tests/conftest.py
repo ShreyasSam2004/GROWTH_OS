@@ -40,6 +40,20 @@ def database() -> Iterator[None]:
     yield
 
 
+@pytest.fixture(autouse=True)
+def quick_reels(request: Any, monkeypatch: Any) -> None:
+    """Encoding a real video takes seconds. One test does it; the others only need a file."""
+    if "real_video" not in request.fixturenames:
+        from growthos.services import creative
+
+        monkeypatch.setattr(creative, "make_video", lambda frames: (b"video" * 200, 9.0))
+
+
+@pytest.fixture
+def real_video() -> None:
+    return None
+
+
 @dataclass
 class Tenant:
     id: uuid.UUID

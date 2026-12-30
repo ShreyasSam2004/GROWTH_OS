@@ -8,7 +8,7 @@ import type { Money } from "@/lib/types";
 export function Budget({ money }: { money: Money }) {
   const limit = Number(money.limit);
   const spent = Number(money.spent);
-  const reserved = Number(money.committed);
+  const reserved = Math.max(0, Number(money.committed) - spent); // committed includes what is already spent
   const rows = [
     { name: "Spent", value: spent, swatch: "bg-primary" },
     { name: "Reserved for live campaigns", value: reserved, swatch: "bg-primary/40" },

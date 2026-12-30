@@ -31,9 +31,10 @@ from growthos.models import (
     Message,
     Organization,
     Recommendation,
+    SocialPost,
     User,
 )
-from growthos.services import campaigns, profile, simulator
+from growthos.services import autopilot, campaigns, profile, simulator
 from growthos.services.appointments import available_slots, book
 from growthos.services.common import activity
 from growthos.services.leads import move_stage
@@ -62,7 +63,7 @@ def create_org(days: int) -> tuple[UUID, UUID]:
             users.append(u)
         org = Organization(id=uuid5(NAMESPACE_DNS, SLUG), name="Power World Solar", slug=SLUG, industry="solar", mode="demo", widget_key=public_key(), demo_clock_days=-days, settings={
             "monthly_budget": 20000, "postal_address": "Demo address, Chennai", "auto_follow_up": True,
-            "auto_rules": {"pause_no_results": {"enabled": True, "min_spend": 4000}}})
+            "auto_rules": {"pause_no_results": {"enabled": True, "min_spend": 4000}}, "brand": {"primary": "#14573f", "accent": "#f2b134", "handle": "powerworldsolar.example.com", "logo_id": ""}})
         db.add(org)
         db.flush()
         for u, role in zip(users, ("owner", *(r for _, _, r in TEAM)), strict=True):
@@ -135,6 +136,7 @@ def seed(days: int = 30, out: Any = print) -> UUID:
         profile.confirm(db, intel, [f["statement"] for f in intel["facts"] if f["basis"] != "inferred"])
         for k in db.scalars(select(Knowledge).where(Knowledge.status == "draft", Knowledge.kind == "faq")):
             k.status = "approved"
+        autopilot.save_policy(db, autopilot.Policy(enabled=True, publish="auto", posts_per_week=4, scale=True, scale_limit=Decimal(3000), scale_step=20, target_cpl=Decimal(700)), user_id=user_id, actor="Demo Owner")
         run_id = orchestrator.create_run(db, OBJECTIVE, user_id=user_id).id
     status = orchestrator.execute_run(org_id, run_id)
     if status != "waiting_approval":
@@ -145,7 +147,7 @@ def seed(days: int = 30, out: Any = print) -> UUID:
             simulator.advance_day(db)
         sales_team(org_id, r)
     with tenant_session(org_id) as db:
-        counts = {m.__tablename__: len(list(db.scalars(select(m.id)))) for m in (Lead, Campaign, Message, Conversation, Appointment, Recommendation)}
+        counts = {m.__tablename__: len(list(db.scalars(select(m.id)))) for m in (Lead, Campaign, Message, Conversation, Appointment, SocialPost, Recommendation)}
     out(f"Demo ready in {time.monotonic() - started:.0f}s: {counts}")
     return org_id
 

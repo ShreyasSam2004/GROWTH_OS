@@ -12,12 +12,13 @@ import { AudienceLine, ContentPreview } from "@/components/content-preview";
 import { Disclosure } from "@/components/disclosure";
 import { CopyButton } from "@/components/copy-button";
 import { SchemaForm, type Schema } from "@/components/schema-form";
+import { AdResults, Changes, grouped, PostState, Thumb } from "@/components/social";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { api, useAction, useApi } from "@/lib/api";
-import { ago, channelName, day, inr, num, plural, words } from "@/lib/format";
+import { ago, channelName, day, dayTime, inr, num, plural, words } from "@/lib/format";
 import type { CampaignDetail, Lead } from "@/lib/types";
 
 const EDITABLE = ["draft", "pending_approval", "failed"];
@@ -62,7 +63,13 @@ function Detail({ c }: { c: CampaignDetail }) {
         </div>
         {run && (
           <div className="flex flex-wrap gap-2">
-            {editable && !editing && (
+            {c.channel === "social" && (
+              <Button variant="outline" nativeButton={false} render={<Link href="/social?tab=posts" />}>
+                <Pencil aria-hidden />
+                {editable ? "Edit posts" : "Open calendar"}
+              </Button>
+            )}
+            {editable && !editing && c.channel !== "social" && (
               <Button variant="outline" onClick={() => setEditing(true)}>
                 <Pencil aria-hidden />
                 Edit
@@ -154,10 +161,40 @@ function Detail({ c }: { c: CampaignDetail }) {
           </ChartPanel>
         )}
 
+        {c.ad_sets.length > 0 && (
+          <Panel title="Audiences and adverts" note="Meta's figures, with leads counted from your own records.">
+            <AdResults sets={c.ad_sets} />
+          </Panel>
+        )}
+        {c.changes.length > 0 && (
+          <Panel title="Changes made for you" note="Made under your standing permission.">
+            <Changes rows={c.changes} empty="" />
+          </Panel>
+        )}
+        {c.posts.length > 0 && !current && (
+          <Panel title="Posts" note={plural(grouped(c.posts).length, "post")}>
+            <ul className="divide-y">
+              {grouped(c.posts).map((g) => (
+                <li key={g.key} className="flex items-start gap-4 py-3 first:pt-0 last:pb-0">
+                  <Thumb id={g.first.media_id} format={g.first.format} alt={g.first.alt_text} className="w-20 shrink-0 rounded-md" />
+                  <div className="min-w-0 text-sm">
+                    <p className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                      {dayTime(g.first.scheduled_at)}, {g.posts.map((p) => words(p.platform)).join(" and ")}
+                      <PostState posts={g.posts} />
+                    </p>
+                    <p className="mt-1 line-clamp-3 max-w-[70ch]">{g.first.caption}</p>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </Panel>
+        )}
+
         {editing ? (
           <Editor c={c} done={() => setEditing(false)} />
         ) : (
-          !current && (
+          !current &&
+          c.channel !== "social" && (
             <Panel title="What goes out" note={c.rationale || undefined}>
               <div className="space-y-4">
                 <AudienceLine channel={c.channel} audience={c.audience} budget={c.budget_total} daily={c.daily_budget} />

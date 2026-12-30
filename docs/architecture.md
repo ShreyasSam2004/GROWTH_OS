@@ -47,6 +47,10 @@ A run stops when the owner stops it, automation is paused, or it reaches its ste
   budget. Any later edit makes it invalid.
 - Launching reserves the campaign's budget in a ledger under a database lock, so two launches cannot pass the monthly
   limit together. Unspent money returns when a campaign ends.
+- Money a campaign has not spent when a month ends counts against the next month's limit.
+- Autopilot for Facebook and Instagram works under one standing approval with written limits: posts a week, how much may be
+  added to successful campaigns in a month, the most a lead may cost. Before each action the code checks that the limits in
+  force are the ones that were approved. New paid campaigns are only drafted.
 - A campaign is shown as live only after the provider reports it as live.
 - Paid lookups and model calls count against a separate monthly limit and a limit per run.
 
@@ -61,6 +65,14 @@ a booking or an opt-out.
 Tenant tables have forced row-level security. Tenant requests run as a database role that does not own the tables, with
 the business pinned for each transaction, so a missing filter in the code returns nothing instead of another business's
 data. Sign-in, public keys and schedulers use a separate system session.
+
+## Posts, reels and adverts
+
+The model writes words and picks a layout. Ordinary code checks them against Meta's rules, draws the picture with Pillow and
+the reel with ffmpeg, and stores both. The stored file is part of the approval, so what was approved is what is published.
+A post becomes "published" only when Meta returns its ID. If an answer is lost, GrowthOS looks for the post before trying
+again. Once a day each live campaign is compared with itself: clearly weak adverts are paused, money moves to the audience
+with cheaper leads, and a campaign under the owner's cost for a lead may get more. Every change is kept with its figures.
 
 ## Outside text
 

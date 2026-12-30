@@ -1,6 +1,7 @@
 "use client";
 
 import { AlertTriangle, Check, CircleDashed, ExternalLink, FlaskConical, KeyRound } from "lucide-react";
+import Link from "next/link";
 import { useState } from "react";
 
 import { useApp } from "@/components/app-context";
@@ -80,11 +81,15 @@ function Row({ i }: { i: Item }) {
       </div>
       <div className="text-xs text-muted-foreground">
         <p className="font-medium text-foreground">What it needs</p>
-        <ul className="mt-0.5 space-y-0.5">
-          {i.permissions.map((p) => (
-            <li key={p}>{p}</li>
-          ))}
-        </ul>
+        {i.permissions.length > 5 ? (
+          <p className="mt-0.5 break-words">{i.permissions.join(", ")}</p>
+        ) : (
+          <ul className="mt-0.5 space-y-0.5">
+            {i.permissions.map((p) => (
+              <li key={p}>{p}</li>
+            ))}
+          </ul>
+        )}
         <p className="mt-2 tabular-nums">
           Last 30 days: {num(i.usage)} {demo ? "simulated calls" : "calls"}
           {Number(i.cost) > 0 && `, about ${inr(i.cost)}`}
@@ -100,9 +105,14 @@ function Row({ i }: { i: Item }) {
             {test.isPending ? "Testing…" : "Test"}
           </Button>
         )}
+        {admin && i.key === "meta_ads" && !demo && (
+          <Button size="sm" variant={i.has_credentials ? "outline" : "default"} nativeButton={false} render={<Link href="/social?tab=account" />}>
+            {i.has_credentials ? "Manage" : "Connect"}
+          </Button>
+        )}
         {admin && i.needs_credentials && (
-          <Button size="sm" variant={i.has_credentials || demo ? "outline" : "default"} onClick={() => setOpen(true)}>
-            {i.has_credentials ? "Edit" : "Connect"}
+          <Button size="sm" variant={i.has_credentials || demo || i.key === "meta_ads" ? "outline" : "default"} onClick={() => setOpen(true)}>
+            {i.key === "meta_ads" ? "Use a token" : i.has_credentials ? "Edit" : "Connect"}
           </Button>
         )}
       </div>

@@ -1,20 +1,32 @@
 """Synthetic customers for demo organisations. Everything goes through the same services real traffic uses,
 so the demo exercises real behaviour rather than canned screens."""
 import uuid
-from datetime import timedelta
+from datetime import date, timedelta
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from growthos.adapters.geo import neighbourhoods
 from growthos.adapters.registry import org_mode
 from growthos.adapters.simulated import PEOPLE, SimAds, SimGoogleAds, SimMetaAds, fake_phone, rng
+from growthos.adapters.types import AdMetrics
 from growthos.core.db import now, org_of
 from growthos.core.errors import Forbidden
 from growthos.industries.base import get_industry
-from growthos.models import Campaign, LandingPage, Lead, Message, SimEvent
+from growthos.models import (
+    Ad,
+    AdMetricDaily,
+    AdSet,
+    Campaign,
+    LandingPage,
+    Lead,
+    Message,
+    SimEvent,
+    SocialPost,
+)
 from growthos.services import campaigns as camp
+from growthos.services import meta_ads
 from growthos.services.common import get_org
 from growthos.services.leads import capture_lead
 
@@ -87,12 +99,12 @@ def _persona(db: Session, seed: Any) -> dict[str, Any]:
             "timeline": "Just exploring" if casual else r.choice(("This month", "Within 3 months", "Within 3 months", ""))}
 
 
-def _form_lead(db: Session, c: Campaign, story: str) -> Lead:
+def _form_lead(db: Session, c: Campaign, story: str, ad: Ad | None = None) -> Lead:
     p = _persona(db, story)
     ind = get_industry(get_org(db).industry)
     attrs = {"monthly_bill": p["bill"], "property_type": "home"} if ind.estimator else {}
     need = f"{ind.segments[-1].label}: would like to know more" if not ind.estimator else f"Monthly electricity bill about ₹{p['bill']:,}"
-    lead, _ = capture_lead(db, {"type": "b2c", "name": p["name"], "phone": p["phone"], "locality": p["locality"], "city": p["city"], "campaign_id": c.id,
+    lead, _ = capture_lead(db, {"type": "b2c", "name": p["name"], "phone": p["phone"], "locality": p["locality"], "city": p["city"], "campaign_id": c.id, "ad_id": ad.id if ad else None,
                                 "source": "meta_lead_form" if c.channel == "meta_ads" else "landing_page", "attributes": attrs, "timeline": p["timeline"]},
                            consent={"phone": True, "whatsapp": p["r"].random() < .7}, wording="I agree to be contacted about my enquiry.", requirement=need)
     return lead
@@ -126,6 +138,51 @@ def _chat_lead(db: Session, c: Campaign, seed: str, story: str) -> None:
     schedule_inbound_followup(db, conv)
 
 
+# How each version and each audience does in the demo: (clicks, enquiries). Uneven on purpose, so there is something to improve.
+VERSIONS = ((1.0, 1.0), (.42, .3), (1.15, 1.25), (.8, .7))
+AUDIENCES = (1.35, .55, .8)
+
+
+def _meta_day(db: Session, c: Campaign, story: str, elapsed: int, day: date) -> int:
+    """One day for a Meta campaign: spend by audience within its own budget, then clicks and enquiries by advert."""
+    rows, day_total, created = [], [0, 0, 0.0, 0, 0], 0
+    for s in db.scalars(select(AdSet).where(AdSet.campaign_id == c.id, AdSet.status == "active").order_by(AdSet.position)):
+        ads = list(db.scalars(select(Ad).where(Ad.ad_set_id == s.id, Ad.status == "active").order_by(Ad.position)))
+        used = db.scalar(select(func.coalesce(func.sum(AdMetricDaily.spend), 0)).join(Ad, Ad.id == AdMetricDaily.ad_id).where(Ad.ad_set_id == s.id)) or 0
+        left, r = float(s.budget - used), rng(story, elapsed, s.position, "meta")
+        money = min(left, left / max(1, int(c.audience["days"]) - elapsed) * r.uniform(.86, 1.0))
+        if money < 1 or not ads:
+            continue
+        weight = [.5 + VERSIONS[a.position % 4][0] for a in ads]
+        for a, w in zip(ads, weight, strict=True):
+            pull, ask = VERSIONS[a.position % 4]
+            spend = int(money * w / sum(weight) * 100) / 100
+            clicks = round(spend / (13 / pull ** .5 * r.uniform(.8, 1.25)))
+            views = round(max(1, clicks) / (.014 * pull * r.uniform(.85, 1.15)))
+            engaged, reach = clicks + round(views * r.uniform(.008, .02)), round(views * r.uniform(.62, .8))
+            rows.append(AdMetrics(day, views, clicks, spend, reach, engaged, a.provider_ref or ""))
+            day_total = [x + y for x, y in zip(day_total, (views, clicks, spend, reach, engaged), strict=True)]
+            for i in range(sum(r.random() < .024 * ask * AUDIENCES[s.position % 3] for _ in range(clicks))):
+                _form_lead(db, c, f"{story}:{elapsed}:{s.position}:{a.position}:{i}", a)
+                created += 1
+    camp.store_metrics(db, c, [AdMetrics(day, int(day_total[0]), int(day_total[1]), round(day_total[2], 2), round(day_total[3] * .9), int(day_total[4]))])
+    meta_ads.store_ad_metrics(db, c, rows)
+    camp.enforce_budget(db, c)
+    return created
+
+
+def simulate_posts_day(db: Session) -> int:
+    """Enquiries that organic posts bring through the link in the Facebook post."""
+    created, t = 0, now(db)
+    for p in list(db.scalars(select(SocialPost).where(SocialPost.status == "published", SocialPost.platform == "facebook", SocialPost.published_at > t - timedelta(days=4)).order_by(SocialPost.published_at))):
+        c = db.get_one(Campaign, p.campaign_id)
+        story = f"{get_org(db).slug}:post:{p.caption[:60]}:{(t - (p.published_at or t)).days}"
+        if rng(story).random() < .09:
+            _form_lead(db, c, story)
+            created += 1
+    return created
+
+
 def simulate_ads_day(db: Session) -> int:
     """One day of spend and enquiries for each live advertising campaign."""
     created = 0
@@ -134,6 +191,9 @@ def simulate_ads_day(db: Session) -> int:
         google = c.channel == "google_ads"
         # Keyed on names and elapsed days, never on random ids, so a demo tells the same story every time it is built.
         story, start = f"{get_org(db).slug}:{c.channel}:{c.name}", (c.started_at or c.created_at).date()
+        if db.scalar(select(AdSet.id).where(AdSet.campaign_id == c.id).limit(1)):
+            created += _meta_day(db, c, story, (day - start).days, day)
+            continue
         cls: type[SimAds] = SimGoogleAds if google else SimMetaAds
         rows = cls({"daily_budget": float(c.daily_budget), "cpc": 32.0 if google else 13.0, "ctr": .055 if google else .014, "story": story, "story_start": start}).metrics(c.provider_ref or str(c.id), day, day)
         camp.store_metrics(db, c, rows)
@@ -154,7 +214,7 @@ def simulate_ads_day(db: Session) -> int:
 
 def advance_day(db: Session) -> dict[str, int]:
     """Move the demo clock forward one day and let everything due happen."""
-    from growthos.services import followups, optimiser
+    from growthos.services import autopilot, followups, optimiser, social
 
     _guard(db)
     org = get_org(db)
@@ -162,13 +222,20 @@ def advance_day(db: Session) -> dict[str, int]:
     db.flush()
     db.info.pop("clock_days", None)
     if org.automation_paused:
-        return {"new_leads": 0, "follow_ups_sent": 0, "replies": 0}
+        return {"new_leads": 0, "follow_ups_sent": 0, "replies": 0, "posts": 0, "ad_changes": 0}
     leads = simulate_ads_day(db)
     db.commit()
+    posts = sum(social.publish(db, pid) == "published" for pid in social.due_ids(db))
+    leads += simulate_posts_day(db)
+    social.refresh_insights(db)
+    changes = autopilot.tune_all(db)
     for c in list(db.scalars(select(Campaign).where(Campaign.channel == "email", Campaign.status == "active"))):
         camp.send_campaign_batch(db, c.id)
     sent = followups.process_due(db)["sent"]
     replies = process_events(db)
     optimiser.auto_rules(db)
     optimiser.generate(db)
-    return {"new_leads": leads, "follow_ups_sent": sent, "replies": replies}
+    if plan := autopilot.fill_calendar(db):
+        camp.execute_approval(db, plan.id)
+    autopilot.draft_campaign(db)
+    return {"new_leads": leads, "follow_ups_sent": sent, "replies": replies, "posts": posts, "ad_changes": changes}

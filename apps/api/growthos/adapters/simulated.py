@@ -10,7 +10,17 @@ from datetime import date, datetime, timedelta
 from typing import Any
 
 from growthos.adapters.geo import neighbourhoods
-from growthos.adapters.types import AdMetrics, AdSpec, KeywordIdea, OutboundEmail, Page, Person, Place
+from growthos.adapters.types import (
+    AdMetrics,
+    AdSpec,
+    KeywordIdea,
+    OutboundEmail,
+    Page,
+    Person,
+    Place,
+    PostSpec,
+    Published,
+)
 
 FIRST = ("Kaveri", "Marina", "Coral", "Lotus", "Banyan", "Pallava", "Neem", "Silver Oak", "Tamarind", "Bluewave",
          "Meridian", "Jasmine", "Granite", "Sunbird", "Peacock", "Riverstone", "Sangam", "Cedar", "Harbour", "Vaigai")
@@ -146,6 +156,47 @@ class SimGoogleAds(SimAds):
 
 class SimMetaAds(SimAds):
     channel = "meta"
+
+    def launch(self, spec: AdSpec) -> str:
+        ref = spec.refs["campaign"] = super().launch(spec)
+        for s in spec.ad_sets:
+            for key in (s["key"], *(a["key"] for a in s["ads"])):
+                spec.refs[key] = f"{ref}-{key}"
+        return ref
+
+    def set_ad_set_budget(self, ref: str, total: float) -> None:
+        return None
+
+    def ad_metrics(self, ref: str, since: date, until: date) -> list[AdMetrics]:
+        return []  # the demo simulator writes these itself, one day at a time
+
+    def review(self, ref: str) -> dict[str, str]:
+        return {}
+
+
+class SimMetaSocial(Sim):
+    """Accepts posts without sending them anywhere. Results grow over the first days, as real ones do."""
+
+    def create(self, spec: PostSpec) -> str:
+        return "sim-container"
+
+    def state(self, spec: PostSpec, container: str) -> str:
+        return "ready"
+
+    def publish(self, spec: PostSpec, container: str) -> Published:
+        return Published("sim-post-" + hashlib.sha256(f"{spec.platform}{spec.text}".encode()).hexdigest()[:16])
+
+    def find(self, spec: PostSpec, container: str) -> Published | None:
+        return None
+
+    def insights(self, platform: str, format_: str, ref: str) -> dict[str, int]:
+        r = rng(self.c.get("story", ref), "organic")
+        grown = 1 - 2.718 ** (-max(0.0, float(self.c.get("age_days", 30))) / 1.6)
+        reach = round(r.uniform(260, 900) * (1.9 if format_ == "reel" else 1) * (1.25 if platform == "instagram" else 1) * grown)
+        likes, comments, shares = round(reach * r.uniform(.018, .05)), round(reach * r.uniform(.001, .006)), round(reach * r.uniform(.002, .009))
+        out = {"reach": reach, "views": round(reach * r.uniform(1.15, 1.6)), "likes": likes, "comments": comments, "shares": shares}
+        extra = {"saves": round(reach * r.uniform(.003, .012))} if platform == "instagram" else {"clicks": round(reach * r.uniform(.006, .02))}
+        return {**out, **extra, "engagements": likes + comments + shares + sum(extra.values())}
 
 
 class SimWhatsApp(Sim):

@@ -8,6 +8,8 @@ COPY growthos growthos
 RUN uv sync --frozen --no-dev --no-editable
 
 FROM python:3.12-slim
+# libfribidi puts Tamil letters in the right order on pictures
+RUN apt-get update && apt-get install -y --no-install-recommends libfribidi0 && rm -rf /var/lib/apt/lists/*
 RUN useradd --system --uid 10001 --home-dir /app growthos
 WORKDIR /app
 COPY --from=build /app/.venv .venv

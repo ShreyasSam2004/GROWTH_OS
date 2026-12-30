@@ -15,7 +15,7 @@ from growthos.config import get_settings
 from growthos.core.db import system_session
 from growthos.core.errors import DomainError
 from growthos.core.ratelimit import client
-from growthos.routers import auth, business, crm, growth, public
+from growthos.routers import auth, business, crm, growth, public, social
 
 log = logging.getLogger("growthos.http")
 _handler = logging.StreamHandler()
@@ -25,7 +25,7 @@ logging.getLogger("growthos").setLevel(logging.INFO)
 
 app = FastAPI(title="GrowthOS API", version="1.0.0", docs_url="/api/docs", openapi_url="/api/openapi.json", redoc_url=None,
               description="Browser requests that change data need the header `X-Requested-With: growthos`. Bearer tokens work without it.")
-for r in (auth.router, business.router, growth.router, crm.router, public.router):
+for r in (auth.router, business.router, growth.router, crm.router, social.router, public.router):
     app.include_router(r, prefix="/api")
 
 

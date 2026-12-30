@@ -70,7 +70,7 @@ Run it daily, store it on another machine, and try a restore with `pg_restore` b
 - **Logs**: `docker compose logs -f api worker`. Every response carries `X-Request-ID`, which appears in the log.
 - **More work**: raise `WORKER_CONCURRENCY` or run `docker compose up -d --scale worker=3`. Never run two `scheduler`s.
 - **Emergency stop**: **Pause automation** in the app stops the agent, launches, emails and follow-ups for that business.
-  Ads already live continue at Google and Meta until you pause them in **Campaigns** or at the provider.
+  Scheduled posts wait, and autopilot changes nothing. Ads already live continue at Google and Meta until you pause them in **Campaigns** or at the provider.
 - **Changing the encryption key**: put the new key first, `new,old`, restart, and save each integration again before
   removing the old one.
 - **Another proxy in front** (Cloudflare, a load balancer): Caddy replaces the visitor's address with the proxy's, so rate

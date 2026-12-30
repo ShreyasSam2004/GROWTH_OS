@@ -3,13 +3,14 @@
 draft -> pending_approval -> launching -> active -> paused/completed. A campaign becomes `active` only after
 the provider has confirmed it.
 """
+import logging
 import secrets
 import uuid
 from datetime import timedelta
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import func, select, update
+from sqlalchemy import case, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -43,19 +44,25 @@ from growthos.services.common import (
 from growthos.services.content import validate_content
 from growthos.services.followups import cancel_followups, schedule
 
+log = logging.getLogger(__name__)
 ADS = ("google_ads", "meta_ads")
 CHANNEL_LABEL = {"email": "Email outreach", "google_ads": "Google search ads", "meta_ads": "Facebook and Instagram ads", "seo": "Search content",
-                 "social": "Social posts", "referral": "Referral programme", "landing_page": "Landing page"}
+                 "social": "Facebook and Instagram posts", "referral": "Referral programme", "landing_page": "Landing page"}
 
 
 # ---------------------------------------------------------------- budget
 
 
 def committed(db: Session) -> Decimal:
-    """Money promised to campaigns this month: commitments minus what was released."""
-    rows = db.execute(select(BudgetEntry.kind, func.sum(BudgetEntry.amount)).where(BudgetEntry.month == month_of(db)).group_by(BudgetEntry.kind))
-    totals = {k: v for k, v in rows}
-    return (totals.get("commit") or Decimal(0)) - (totals.get("release") or Decimal(0))
+    """The most that can be spent this month: what was promised this month, and what campaigns from earlier
+    months had not yet spent when this one began."""
+    first = month_of(db)
+    net = func.sum(case((BudgetEntry.kind == "commit", BudgetEntry.amount), (BudgetEntry.kind == "release", -BudgetEntry.amount), else_=0))
+    this_month = db.scalar(select(net).where(BudgetEntry.month == first)) or Decimal(0)
+    earlier = {cid: amount for cid, amount in db.execute(select(BudgetEntry.campaign_id, net).where(BudgetEntry.month < first).group_by(BudgetEntry.campaign_id)) if cid and amount > 0}
+    gone = {cid: amount for cid, amount in db.execute(select(MetricDaily.campaign_id, func.sum(MetricDaily.spend)).where(
+        MetricDaily.day < first, MetricDaily.campaign_id.in_(earlier)).group_by(MetricDaily.campaign_id))} if earlier else {}
+    return this_month + sum((max(amount - (gone.get(cid) or Decimal(0)), Decimal(0)) for cid, amount in earlier.items()), Decimal(0))
 
 
 def spent(db: Session, campaign_id: uuid.UUID | None = None) -> Decimal:
@@ -64,7 +71,7 @@ def spent(db: Session, campaign_id: uuid.UUID | None = None) -> Decimal:
     return db.scalar(q) or Decimal(0)
 
 
-def commit_budget(db: Session, campaign: Campaign, amount: Decimal, key: str) -> None:
+def commit_budget(db: Session, campaign: Campaign, amount: Decimal, key: str, note: str = "") -> None:
     """Reserve money under a row lock so two launches cannot both take the last rupee."""
     limit = budget_month(db, lock=True).marketing_limit
     if db.scalar(select(BudgetEntry.id).where(BudgetEntry.idempotency_key == key)):
@@ -73,7 +80,7 @@ def commit_budget(db: Session, campaign: Campaign, amount: Decimal, key: str) ->
     if used + amount > limit:
         raise BudgetExceeded(f"This needs {inr(amount)} but only {inr(max(limit - used, Decimal(0)))} of this month's {inr(limit)} budget is free.",
                              needed=str(amount), available=str(max(limit - used, Decimal(0))))
-    db.add(BudgetEntry(org_id=org_of(db), month=month_of(db), kind="commit", amount=amount, campaign_id=campaign.id, idempotency_key=key))
+    db.add(BudgetEntry(org_id=org_of(db), month=month_of(db), kind="commit", amount=amount, campaign_id=campaign.id, idempotency_key=key, note=note))
     db.flush()
 
 
@@ -99,8 +106,12 @@ def create_campaign(db: Session, *, name: str, channel: str, segment: str, conte
     if channel in ADS and budget_total <= 0:
         raise Invalid("Advertising campaigns need a budget")
     days = max(1, min(days, 90))
-    c = Campaign(org_id=org_of(db), name=name[:120], channel=channel, segment=segment, content=validate_content(channel, content),
-                 audience={**(audience or {}), "days": days}, budget_total=budget_total if channel in ADS else Decimal(0),
+    content, audience = validate_content(channel, content), {**(audience or {}), "days": days}
+    if channel == "meta_ads":
+        from growthos.services import meta_ads
+
+        content, audience = meta_ads.prepare(db, content, audience, budget_total, days)
+    c = Campaign(org_id=org_of(db), name=name[:120], channel=channel, segment=segment, content=content, audience=audience, budget_total=budget_total if channel in ADS else Decimal(0),
                  daily_budget=(budget_total / days).quantize(Decimal("0.01")) if channel in ADS else Decimal(0), rationale=rationale, run_id=run_id,
                  landing_page_id=landing_page_id, experiment_id=experiment_id, variant=variant, simulated=org_mode(db) == "demo", created_at=now(db))
     db.add(c)
@@ -147,6 +158,10 @@ def snapshot(db: Session, subject: Campaign | LandingPage) -> dict[str, Any]:
         rows = db.execute(select(Message.to_address, Message.subject, Message.body).where(
             Message.campaign_id == subject.id, Message.status == "draft").order_by(Message.to_address))
         data["messages"] = [{"to": t, "subject": s, "body": b} for t, s, b in rows]
+    if subject.channel == "social":
+        from growthos.services import social
+
+        data["posts"] = [social.payload(db, x) for x in social.posts_of(db, subject.id, "draft")]
     return data
 
 
@@ -158,6 +173,8 @@ def request_approval(db: Session, subject: Campaign | LandingPage, *, run_id: uu
     payload = snapshot(db, subject)
     if isinstance(subject, Campaign) and subject.channel == "email" and not payload["messages"]:
         raise Invalid("Add at least one recipient before asking for approval")
+    if isinstance(subject, Campaign) and subject.channel in ("social", "meta_ads"):
+        _check_meta(db, subject)
     digest = content_hash(payload)
     current = db.scalar(select(Approval).where(Approval.subject_id == subject.id, Approval.kind == kind, Approval.status.in_(("pending", "approved", "executing"))))
     if current:
@@ -174,13 +191,39 @@ def request_approval(db: Session, subject: Campaign | LandingPage, *, run_id: uu
         title = f"Launch {CHANNEL_LABEL[subject.channel]}: {subject.name}"
         summary = (f"Spends up to {inr(amount)} over {subject.audience['days']} days ({inr(subject.daily_budget)} a day)." if subject.channel in ADS
                    else f"Sends {len(payload['messages'])} personalised emails, with up to {len(subject.content.get('follow_ups', []))} follow-ups each." if subject.channel == "email"
-                   else "Makes this content available for use.")
+                   else _plan_summary(payload["posts"]) if payload.get("posts") else "Makes this content available for use.")
         subject.status = "pending_approval"
     a = Approval(org_id=org_of(db), kind=kind, title=title, summary=summary, subject_type="landing_page" if isinstance(subject, LandingPage) else "campaign", subject_id=subject.id,
                  payload=payload, payload_hash=digest, amount=amount, run_id=run_id, requested_by=by, created_at=now(db))
     db.add(a)
     db.flush()
     return a
+
+
+def _check_meta(db: Session, c: Campaign) -> None:
+    """Meta's rules, checked before the owner is asked to approve anything."""
+    from growthos.services import meta_ads, social
+
+    if c.channel == "meta_ads":
+        meta_ads.require_ready(db, c)
+    else:
+        social.check_plan(db, c)
+
+
+def _plan_summary(posts: list[dict[str, Any]]) -> str:
+    days = sorted({p["at"][:10] for p in posts})
+    reels = len({p["at"] for p in posts if p["format"] == "reel"})
+    times = len({p["at"] for p in posts})
+    where = " and ".join(sorted({p["platform"].capitalize() for p in posts}))
+    return (f"Publishes {times} post{'s' if times != 1 else ''}{f', including {reels} reel' + ('s' if reels != 1 else '') if reels else ''} on {where}, by {len(days)} "
+            f"date{'s' if len(days) != 1 else ''} on the calendar. Costs nothing.")
+
+
+def approve_by_policy(db: Session, a: Approval, note: str) -> None:
+    """Approve under a standing permission the owner gave earlier. Recorded as that, never as a personal decision."""
+    a.status, a.decided_at, a.decision_note = "approved", now(db), note
+    audit(db, "autopilot", "approval.approved", a, title=a.title, amount=str(a.amount), note=note)
+    db.flush()
 
 
 def subject_of(db: Session, a: Approval) -> Any:
@@ -200,6 +243,17 @@ def decide(db: Session, approval_id: uuid.UUID, approve: bool, *, user_id: uuid.
         page = db.get(LandingPage, subject.landing_page_id)
         if page and page.status != "published":
             raise Conflict(f"Approve the page \u201c{page.title}\u201d first, so people who click the ad have somewhere to go")
+    if approve and isinstance(subject, Campaign) and subject.channel == "meta_ads":
+        from growthos.services import meta_ads
+
+        meta_ads.require_account(db)
+    if approve and isinstance(subject, Campaign) and subject.channel == "social" and a.payload.get("posts"):
+        from growthos.services import social
+
+        social.require_connection(db, {p["platform"] for p in a.payload["posts"]})
+        page = db.get(LandingPage, subject.landing_page_id) if subject.landing_page_id else None
+        if page and page.status != "published":
+            raise Conflict(f"Approve the page \u201c{page.title}\u201d first, because these posts link to it")
     a.status = "approved" if approve else "rejected"
     a.decided_by, a.decided_at, a.decision_note = user_id, now(db), note
     if not approve and isinstance(subject, Campaign):
@@ -264,7 +318,12 @@ def _launch(db: Session, c: Campaign, a: Approval) -> dict[str, Any]:
     if c.channel == "seo" and c.landing_page_id:
         _publish_page(db, get_or_404(db, LandingPage, c.landing_page_id, "Page"))
     c.status = "active"
-    return {"note": "Ready to use. Post social content from your own accounts." if c.channel == "social" else "Live"}
+    if c.channel == "social":
+        from growthos.services import social
+
+        done = social.schedule(db, c)
+        return done if done["scheduled"] else {"note": "Ready to use. Post this content from your own accounts."}
+    return {"note": "Live"}
 
 
 def _launch_ads(db: Session, c: Campaign, a: Approval) -> dict[str, Any]:
@@ -284,8 +343,25 @@ def _launch_ads(db: Session, c: Campaign, a: Approval) -> dict[str, Any]:
     start = now(db).date()
     spec = AdSpec(key=c.id.hex, name=c.name, daily_budget=float(c.daily_budget), total_budget=float(c.budget_total), start=start,
                   end=start + timedelta(days=int(c.audience["days"]) - 1), content=dict(c.content), audience=dict(c.audience), final_url=url)
+    if c.channel == "meta_ads":
+        from growthos.services import meta_ads
+
+        spec.ad_sets = meta_ads.build(db, c)
     db.commit()  # the reservation must survive whatever happens at the provider
-    c.provider_ref = adapter.launch(spec)
+    try:
+        c.provider_ref = adapter.launch(spec)
+    except DomainError as failure:
+        c.provider_ref = spec.refs.get("campaign")
+        if c.provider_ref:  # half-built: make sure that what does exist cannot spend
+            try:
+                adapter.set_active(c.provider_ref, False)
+            except DomainError as e:
+                log.warning("could not pause the unfinished campaign %s: %s", c.id, e.code)
+                failure.details["outcome_unknown"] = True  # it might be running, so its money stays reserved
+        raise
+    finally:
+        if spec.ad_sets:
+            meta_ads.save_refs(db, c, spec.refs)
     db.commit()
     return confirm_ads(db, c, adapter)
 
@@ -345,6 +421,10 @@ def set_status(db: Session, c: Campaign, status: str, *, actor: str) -> None:
         c.ended_at = now(db)
         db.execute(update(Message).where(Message.campaign_id == c.id, Message.status.in_(("draft", "queued"))).values(status="cancelled"))
         cancel_followups(db, None, f"Campaign {status}", campaign_id=c.id)
+        if c.channel == "social":
+            from growthos.services import social
+
+            social.cancel_open(db, c.id)
         release_unspent(db, c)
         invalidate_approvals(db, c.id)
     audit(db, actor, "campaign.status", c, old=old, new=status)
@@ -361,15 +441,19 @@ def sync_metrics(db: Session, c: Campaign) -> None:
         confirm_ads(db, c, adapter)
     today = now(db).date()
     store_metrics(db, c, adapter.metrics(c.provider_ref, max(today - timedelta(days=7), (c.started_at or now(db)).date()), today))
+    if c.channel == "meta_ads":
+        from growthos.services import meta_ads
+
+        meta_ads.sync(db, c, adapter)
     enforce_budget(db, c)
 
 
 def store_metrics(db: Session, c: Campaign, rows: list[Any]) -> None:
     for m in rows:
         ins = insert(MetricDaily).values(org_id=org_of(db), campaign_id=c.id, day=m.day, impressions=m.impressions, clicks=m.clicks,
-                                         spend=Decimal(str(m.spend)), source="simulated" if c.simulated else c.channel)
+                                         spend=Decimal(str(m.spend)), reach=m.reach, engagements=m.engagements, source="simulated" if c.simulated else c.channel)
         db.execute(ins.on_conflict_do_update(index_elements=["campaign_id", "day"], set_={
-            "impressions": ins.excluded.impressions, "clicks": ins.excluded.clicks, "spend": ins.excluded.spend}))
+            "impressions": ins.excluded.impressions, "clicks": ins.excluded.clicks, "spend": ins.excluded.spend, "reach": ins.excluded.reach, "engagements": ins.excluded.engagements}))
     db.flush()
 
 

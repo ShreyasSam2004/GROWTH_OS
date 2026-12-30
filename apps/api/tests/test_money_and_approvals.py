@@ -107,6 +107,33 @@ def test_unspent_money_returns_when_campaign_ends(org):
         assert camp.committed(db) == 1500
 
 
+def test_a_campaign_that_runs_into_the_next_month_counts_there_too(make_org):
+    from datetime import timedelta
+
+    from growthos.adapters.types import AdMetrics
+    from growthos.models import BudgetEntry
+    from growthos.services.common import month_of
+
+    t = make_org(budget=10000)
+    cid = add_ads(t, 8000)
+    aid = approve(t, cid)
+    with t.session() as db:
+        camp.execute_approval(db, aid)
+        before = month_of(db) - timedelta(days=1)  # as if it had been launched last month
+        db.scalars(select(BudgetEntry)).one().month = before.replace(day=1)
+        db.flush()
+        assert camp.committed(db) == 8000
+        c = db.get_one(Campaign, cid)
+        camp.store_metrics(db, c, [AdMetrics(before, 100, 10, 3000), AdMetrics(month_of(db), 100, 10, 500)])
+        assert camp.committed(db) == 5000
+        other = camp.create_campaign(db, name="More ads", channel="google_ads", segment="b2c", content=GOOGLE_COPY, budget_total=Decimal(5001))
+        with pytest.raises(BudgetExceeded):
+            camp.commit_budget(db, other, Decimal(5001), "too much")
+        c.status = "completed"
+        camp.release_unspent(db, c)
+        assert camp.committed(db) == 500
+
+
 def test_spend_reaching_the_approved_budget_stops_the_campaign(org):
     from datetime import date
 

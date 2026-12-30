@@ -65,6 +65,9 @@ class AdMetrics:
     impressions: int
     clicks: int
     spend: float
+    reach: int = 0
+    engagements: int = 0
+    ad: str = ""  # the provider's ad id, when results are read for each ad
 
 
 @dataclass
@@ -79,6 +82,25 @@ class AdSpec:
     content: dict[str, Any]
     audience: dict[str, Any]
     final_url: str
+    # Meta only: audiences, each {key, name, audience, budget, ads: [{key, name, creative, image}]}
+    ad_sets: list[dict[str, Any]] = field(default_factory=list)
+    refs: dict[str, str] = field(default_factory=dict)  # filled in by launch: our key -> the provider's id
+
+
+@dataclass
+class PostSpec:
+    """One organic post, ready to publish."""
+    platform: str  # facebook | instagram
+    format: str  # image | reel
+    text: str
+    media_url: str  # public address the provider downloads the picture or video from
+    alt_text: str = ""
+
+
+@dataclass
+class Published:
+    ref: str
+    permalink: str = ""
 
 
 class PlacesAdapter(Protocol):
@@ -113,6 +135,16 @@ class AdsAdapter(Protocol):
     def set_active(self, ref: str, active: bool) -> None: ...
     def set_daily_budget(self, ref: str, amount: float) -> None: ...
     def metrics(self, ref: str, since: date, until: date) -> list[AdMetrics]: ...
+
+
+class SocialAdapter(Protocol):
+    """Publishing in steps that can be resumed. `create` is harmless to repeat; `publish` is not."""
+    simulated: bool
+    def create(self, spec: PostSpec) -> str: ...
+    def state(self, spec: PostSpec, container: str) -> str: ...  # working | ready | published, or raises
+    def publish(self, spec: PostSpec, container: str) -> Published: ...
+    def find(self, spec: PostSpec, container: str) -> Published | None: ...
+    def insights(self, platform: str, format_: str, ref: str) -> dict[str, int]: ...
 
 
 class KeywordAdapter(Protocol):

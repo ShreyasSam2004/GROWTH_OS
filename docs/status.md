@@ -1,6 +1,6 @@
 # Status
 
-Updated 28 December 2026.
+Updated 30 December 2026.
 
 | Label | Meaning |
 | --- | --- |
@@ -22,9 +22,12 @@ Updated 28 December 2026.
 | Fit score with reasons, confidence, missing facts, editable weights | Works |
 | Email outreach with previews, approval, follow-ups, opt-out | Works in demo. SMTP and IMAP: built, not tried live |
 | Google search ads | Works in demo. Built, not tried live |
-| Facebook and Instagram lead ads | Works in demo. Built, not tried live. The picture is uploaded by hand in Ads Manager |
+| Facebook and Instagram adverts: several audiences and versions, pictures made for you | Works in demo. Built, not tried live |
+| Pausing weak adverts, moving budget, raising successful campaigns inside limits | Works in demo. Built, not tried live |
 | Landing pages, enquiry form, referral links | Works |
-| Social posts | Written for you, posted by hand |
+| Facebook and Instagram posts and reels: written, designed, scheduled, published | Works in demo. Built, not tried live |
+| Connecting Meta accounts by signing in at Facebook | Built, not tried live. Tested against mocked replies |
+| Facebook and Instagram results: reach, engagement, leads, sales, cost, return | Works in demo. Built, not tried live |
 | Website chat in English and Tamil, booking, handover to a person | Works in demo. Claude's answers: built, not tried live |
 | WhatsApp | Works in demo. Built, not tried live |
 | Visits: free times, no double booking | Works. Google Calendar copy: built, not tried live |
@@ -33,11 +36,11 @@ Updated 28 December 2026.
 | Analytics, recommendations, comparisons, optional pause of ads that bring nothing | Works |
 | Activity log, retention, erasure, do-not-contact list | Works |
 | Docker setup, production mode with HTTPS | Works, checked locally with a self-signed certificate |
-| GitHub Actions | Written. It has not run, because the project is not on GitHub |
+| GitHub Actions | Runs every check, including the containers, on each push. The Actions tab shows the latest result |
 
 ## Simulated in demo businesses
 
-The AI model, business listings, contacts, websites, search volumes, ad accounts and results, email and WhatsApp delivery,
+The AI model, business listings, contacts, websites, search volumes, ad accounts and results, publishing to Facebook and Instagram, email and WhatsApp delivery,
 replies, the calendar, building outlines and roof data. Companies are fictional and addresses use reserved
 `example.com` names. Scoring, approvals, budget, consent, booking, pages, chat and analytics are the same code that live
 businesses use.
@@ -45,7 +48,7 @@ businesses use.
 ## Needs something from outside
 
 Claude API key. Google Cloud project with billing. Google Ads developer token approved by Google. Meta app review,
-system user token, page and lead form. Approved WhatsApp templates. Apollo and Hunter plans. A mailbox and domain with
+a Facebook page, an Instagram professional account, an ad account, a lead form and a public https address. Approved WhatsApp templates. Apollo and Hunter plans. A mailbox and domain with
 SPF, DKIM and DMARC. A domain name and server.
 
 ## Known limits
@@ -55,6 +58,12 @@ SPF, DKIM and DMARC. A domain name and server.
   day-to-day overspend Google itself allows. Meta enforces a lifetime maximum.
 - **Google Ads** gets no conversion data back from GrowthOS yet, so Google cannot optimise for qualified customers.
 - **Google Ads** runs one ad group for each campaign, with phrase-match keywords and one location.
+- **Pictures** are designs made from your colours, words and photos. There is no AI photo generation. Reels are short text
+  videos without sound.
+- **Facebook reels**: their reach and engagement are not read back yet. Instagram reels are.
+- **Meta lookups**: finding a post again after a lost answer and listing ad accounts could not be confirmed in Meta's public
+  documentation. Check them first when you connect a real account.
+- **Meta sign-in** lasts about 60 days for adverts. The owner has to sign in again after that.
 - **Money** is in Indian rupees and phone numbers default to India. The time zone defaults to Asia/Kolkata.
 - **Tamil** covers the chat, forms, calculator and public pages. The workspace itself is in English. The Tamil wording has
   not been reviewed by a native speaker.

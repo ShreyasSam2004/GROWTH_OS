@@ -6,7 +6,7 @@ import httpx
 import pytest
 import respx
 
-from growthos.adapters import real
+from growthos.adapters import meta, real
 from growthos.adapters.types import AdSpec
 from growthos.core import http
 from growthos.core.errors import ProviderError
@@ -67,7 +67,7 @@ def test_meta_sets_a_lifetime_cap_and_idempotency_keys():
     routes = {n: respx.post(f"{base}/act_1/{n}").respond(json={"id": n}) for n in ("campaigns", "adsets", "adcreatives", "ads")}
     respx.post(url__regex=rf"{base}/campaigns$").respond(json={"success": True})
     c = {"primary_text": "Text", "headline": "Head", "description": "", "cta": "GET_QUOTE", "image_hash": "h"}
-    ref = real.MetaAds({"access_token": "SECRET", "ad_account_id": "1", "page_id": "2", "lead_form_id": "3"}).launch(AdSpec(**{**vars(SPEC), "content": c}))
+    ref = meta.MetaAds({"access_token": "SECRET", "ad_account_id": "1", "page_id": "2", "lead_form_id": "3"}).launch(AdSpec(**{**vars(SPEC), "content": c}))
     sent = json.loads(routes["adsets"].calls[0].request.content)
     assert ref == "campaigns" and sent["lifetime_budget"] == 300000
     keys = [r.calls[0].request.headers["X-Client-Idempotent-Key"] for r in routes.values()]

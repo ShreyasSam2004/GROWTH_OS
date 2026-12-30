@@ -46,7 +46,9 @@ class Settings(BaseSettings):
     agent_max_tokens_per_run: int = 600_000
     agent_stall_seconds: int = 300
 
-    # Webhook app secrets belong to the platform's Meta app, not to a tenant.
+    # The platform's own Meta app: its id and secret let owners connect with Facebook Login, and the secret also
+    # verifies webhooks. They belong to the server, not to a tenant.
+    meta_app_id: str = ""
     meta_app_secret: str = ""
     meta_verify_token: str = ""
     meta_graph_version: str = "v27.0"
